@@ -1,0 +1,9 @@
+{
+  "name": " SMA - SMES Mobile Accounts 1.4",
+  "description": "A mobile-first application for managing customer accounts, importing Excel data, and tracking EMI details with AI-powered insights.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ]
+}
