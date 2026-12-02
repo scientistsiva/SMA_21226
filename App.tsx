@@ -261,17 +261,17 @@ const App: React.FC = () => {
   };
 
   const handleUpdateCustomer = (updated: Customer) => {
+    const toSave = updated.id ? updated : { ...updated, id: crypto.randomUUID() };
+
     if (!activeSheetId) {
-        const newId = createNewSheet("Default List", [updated]);
+        const newId = createNewSheet("Default List", [toSave]);
         setSheets(getSheetList());
         setActiveSheetId(newId);
-        setCustomers([updated]);
-        setSelectedCustomer(updated);
+        setCustomers([toSave]);
+        setSelectedCustomer(toSave);
         // Note: New sheet created for single customer, staying on detail view
         return;
     }
-
-    const toSave = updated.id ? updated : { ...updated, id: crypto.randomUUID() };
     
     let newCustomers;
     if (customers.find(c => c.id === toSave.id)) {

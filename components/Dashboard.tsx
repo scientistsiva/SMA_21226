@@ -600,11 +600,96 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
-      <div className="px-4 -mt-4">
-        
-        {/* Active Sheet Name - Matching Brand Blue Box Design */}
+      <div className="px-4">
+
+        {/* Default 2-Row Quick Action Icons (Always visible above Current Sheet card) */}
+        <div className="grid grid-cols-4 gap-x-2 gap-y-4 mb-5 animate-slide-up">
+          {/* Row 1, Col 1: Saved Accounts */}
+          <button 
+            onClick={onOpenSheetManager}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-blue-100 shadow-sm flex items-center justify-center text-blue-600 group-active:scale-95 transition-all shadow-blue-100/50 hover:shadow-blue-200">
+               <FolderOpen size={24} />
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Saved<br/>Accounts</span>
+          </button>
+
+          {/* Row 1, Col 2: Team Work History */}
+          <button 
+            onClick={onOpenHistory}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-indigo-100 shadow-sm flex items-center justify-center text-indigo-600 group-active:scale-95 transition-all shadow-indigo-100/50 hover:shadow-indigo-200">
+               <Users2 size={24} />
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Team Work<br/>History</span>
+          </button>
+
+          {/* Row 1, Col 3: Smart Statistics */}
+          <button 
+            onClick={onOpenAnalytics}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-purple-100 shadow-sm flex items-center justify-center text-purple-600 group-active:scale-95 transition-all shadow-purple-100/50 hover:shadow-purple-200">
+               <PieChart size={24} />
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Smart<br/>Statistics</span>
+          </button>
+
+          {/* Row 1, Col 4: Payment Updates */}
+          <button 
+            onClick={onOpenPaymentUpdates}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-emerald-100 shadow-sm flex items-center justify-center text-emerald-600 group-active:scale-95 transition-all shadow-emerald-100/50 hover:shadow-emerald-200">
+               <Wallet size={24} />
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Payment<br/>Updates</span>
+          </button>
+
+          {/* Row 2, Col 1: Last Date */}
+          <button 
+            onClick={onOpenLastDate}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="relative w-14 h-14 rounded-2xl bg-white border border-rose-100 shadow-sm flex items-center justify-center text-rose-600 group-active:scale-95 transition-all shadow-rose-100/50 hover:shadow-rose-200">
+               <CalendarClock size={24} />
+               {counts.deadline > 0 && (
+                 <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white tabular-nums">
+                   {counts.deadline}
+                 </span>
+               )}
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Last<br/>Date</span>
+          </button>
+
+          {/* Row 2, Col 2: Add New Customer */}
+          <button
+            onClick={onAddNew}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-sky-100 shadow-sm flex items-center justify-center text-sky-600 group-active:scale-95 transition-all shadow-sky-100/50 hover:shadow-sky-200">
+              <UserPlus size={24} />
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Add New<br/>Customer</span>
+          </button>
+
+          {/* Row 2, Col 3: Customer Year Documents */}
+          <button
+            onClick={onOpenYearDocuments}
+            className="flex flex-col items-center gap-2 group"
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-violet-100 shadow-sm flex items-center justify-center text-violet-600 group-active:scale-95 transition-all shadow-violet-100/50 hover:shadow-violet-200">
+              <CalendarRange size={24} />
+            </div>
+            <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Customer<br/>Year Docs</span>
+          </button>
+        </div>
+
+        {/* Active Sheet Name - 2nd Blue Box */}
         {activeSheet && (
-           <div className="bg-gradient-to-br from-brand-600 via-brand-700 to-indigo-900 text-white rounded-2xl p-4 shadow-xl shadow-brand-950/25 border border-brand-400/30 relative overflow-hidden mb-4 animate-scale-in">
+           <div className="bg-gradient-to-br from-brand-600 via-brand-700 to-indigo-900 text-white rounded-2xl p-4 shadow-xl shadow-brand-950/25 border border-brand-400/30 relative overflow-hidden mb-5 animate-scale-in">
               <div className="absolute -top-2 -right-2 p-2 opacity-20 pointer-events-none">
                  <FileSpreadsheet size={80} className="text-white" />
               </div>
@@ -631,93 +716,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </p>
               </div>
            </div>
-        )}
-
-        {/* Modern Tech Grid Icons (Quick Actions) */}
-        {activeSheet && (
-          <div className="grid grid-cols-4 gap-x-2 gap-y-4 mb-6 animate-slide-up">
-            {/* Saved Accounts */}
-            <button 
-              onClick={onOpenSheetManager}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-white border border-blue-100 shadow-sm flex items-center justify-center text-blue-600 group-active:scale-95 transition-all shadow-blue-100/50 hover:shadow-blue-200">
-                 <FolderOpen size={24} />
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Saved<br/>Accounts</span>
-            </button>
-
-            {/* Team Work History (Replaces Smart Stats icon) */}
-            <button 
-              onClick={onOpenHistory}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-white border border-indigo-100 shadow-sm flex items-center justify-center text-indigo-600 group-active:scale-95 transition-all shadow-indigo-100/50 hover:shadow-indigo-200">
-                 <Users2 size={24} />
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Team Work<br/>History</span>
-            </button>
-
-            {/* Smart Statistics */}
-            <button 
-              onClick={onOpenAnalytics}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-white border border-purple-100 shadow-sm flex items-center justify-center text-purple-600 group-active:scale-95 transition-all shadow-purple-100/50 hover:shadow-purple-200">
-                 <PieChart size={24} />
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Smart<br/>Statistics</span>
-            </button>
-
-            {/* Payment Updates */}
-            <button 
-              onClick={onOpenPaymentUpdates}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-white border border-emerald-100 shadow-sm flex items-center justify-center text-emerald-600 group-active:scale-95 transition-all shadow-emerald-100/50 hover:shadow-emerald-200">
-                 <Wallet size={24} />
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Payment<br/>Updates</span>
-            </button>
-
-            {/* New Row: Last Date Option directly below Saved Accounts */}
-            <button 
-              onClick={onOpenLastDate}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="relative w-14 h-14 rounded-2xl bg-white border border-rose-100 shadow-sm flex items-center justify-center text-rose-600 group-active:scale-95 transition-all shadow-rose-100/50 hover:shadow-rose-200">
-                 <CalendarClock size={24} />
-                 {counts.deadline > 0 && (
-                   <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white tabular-nums">
-                     {counts.deadline}
-                   </span>
-                 )}
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Last<br/>Date</span>
-            </button>
-
-            {/* Add New Customer Profile directly after Last Date */}
-            <button
-              onClick={onAddNew}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-white border border-sky-100 shadow-sm flex items-center justify-center text-sky-600 group-active:scale-95 transition-all shadow-sky-100/50 hover:shadow-sky-200">
-                <UserPlus size={24} />
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Add New<br/>Customer</span>
-            </button>
-
-            {/* Customer Year Documents directly after Add New Customer in Row 2 */}
-            <button
-              onClick={onOpenYearDocuments}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-white border border-violet-100 shadow-sm flex items-center justify-center text-violet-600 group-active:scale-95 transition-all shadow-violet-100/50 hover:shadow-violet-200">
-                <CalendarRange size={24} />
-              </div>
-              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Customer<br/>Year Docs</span>
-            </button>
-          </div>
         )}
 
         {/* Removed Action Buttons (Import/New Customer) from here */}
