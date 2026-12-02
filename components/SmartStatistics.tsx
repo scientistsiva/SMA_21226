@@ -86,9 +86,9 @@ export const SmartStatistics: React.FC<SmartStatisticsProps> = ({ customers, onB
                 else if (log.callOutcome === 'DECLINED') declined++;
                 else if (log.callOutcome === 'NO_ANSWER') noAnswer++;
 
-                // --- User Specific Stats ---
-                const uId = log.userId || 'unknown';
+                // --- User Specific Stats (merged across devices by Name+Number actorKey) ---
                 const uName = log.userName || 'System/Legacy';
+                const uId = log.actorKey || (uName !== 'System/Legacy' ? uName.trim().toLowerCase() : log.userId || 'unknown');
                 
                 if (!userStatsMap.has(uId)) {
                    userStatsMap.set(uId, { id: uId, name: uName, calls: 0, connected: 0, declined: 0, noAnswer: 0 });

@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and workspace membership metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "emailOrPhone": { "type": "string", "maxLength": 160 },
+        "avatar": { "type": "string", "maxLength": 250000 },
+        "position": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["GOOGLE", "MOBILE"] },
+        "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "type", "workspaceId", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Shared SMES branch workspace uniting all app users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Merged team member display profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatar": { "type": "string", "maxLength": 250000 },
+        "position": { "type": "string", "maxLength": 80 },
+        "actorKey": { "type": "string", "maxLength": 64 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "workspaceId", "displayName", "joinedAt", "lastActiveAt"]
+    },
+    "Sheet": {
+      "title": "Sheet",
+      "description": "Customer sheet or uploaded Excel document shared across the team.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "customerCount": { "type": "number" },
+        "totalBalance": { "type": "number" },
+        "createdByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "name", "customerCount", "totalBalance", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Shared customer account record visible and editable across all merged SMES app users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "sheetId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "sNo": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 80 },
+        "itemTaken": { "type": "string", "maxLength": 200 },
+        "totalAmount": { "type": "number" },
+        "balance": { "type": "number" },
+        "date": { "type": "string", "maxLength": 64 },
+        "address": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 250000 },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "promisedPaymentDate": { "type": "string", "maxLength": 64 },
+        "followUpDate": { "type": "string", "maxLength": 32 },
+        "followUpDuration": { "type": "number" },
+        "followUpSetAt": { "type": "string", "maxLength": 64 },
+        "lastDateStatus": { "type": "string", "maxLength": 300 },
+        "lastDateStatusAt": { "type": "string", "maxLength": 64 },
+        "createdByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByKey": { "type": "string", "maxLength": 64 },
+        "updatedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedByKey": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "sheetId", "name", "phone", "itemTaken", "totalAmount", "balance", "date", "address", "createdByUid", "createdByName", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "ActivityLogRecord": {
+      "title": "ActivityLogRecord",
+      "description": "Immutable shared audit log for customer creations, calls, payments, and updates across all app users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "sheetId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["CALL", "UPDATE", "CREATE", "NOTE", "AI", "VOICE_UPDATE", "PAYMENT", "SHEET_DELETE", "SHEET_CREATE", "SHEET_TRANSLATE", "CUSTOMER_DELETE"] },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorKey": { "type": "string", "maxLength": 64 },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "callOutcome": { "type": "string", "enum": ["CONNECTED", "DECLINED", "NO_ANSWER"] },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 80 },
+        "sheetName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "type", "userId", "userName", "timestamp", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account and PII metadata readable only by the owner."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Shared SMES workspace document."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Merged team member directory visible to workspace members."
+    },
+    "/workspaces/{workspaceId}/sheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/Sheet" },
+      "description": "Uploaded and created customer sheets shared across all merged SMES app users."
+    },
+    "/workspaces/{workspaceId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer profiles synced in real time across all merged SMES app users."
+    },
+    "/workspaces/{workspaceId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogRecord" },
+      "description": "Immutable activity and call/payment audit trail shared across all merged SMES app users."
+    }
+  }
+}

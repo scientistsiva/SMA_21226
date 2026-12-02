@@ -8,7 +8,7 @@ import {
 import { Customer, ActivityLog } from '../types';
 import { TranslationKeys } from '../constants/translations';
 import { getGlobalActivityLogs, getSheetList, loadSheetData } from '../services/storageService';
-import { getCurrentUser } from '../services/authService';
+import { getCurrentUser, isActivityByUser } from '../services/authService';
 
 interface WorkHistoryProps {
   customers: Customer[];
@@ -95,12 +95,7 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }
     return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [customers]);
 
-  const isMyAction = (log: EnrichedLog) => {
-    if (!currentUser) return false;
-    if (log.userId && currentUser.id && log.userId === currentUser.id) return true;
-    if (log.userName && currentUser.name && log.userName.trim().toLowerCase() === currentUser.name.trim().toLowerCase()) return true;
-    return false;
-  };
+  const isMyAction = (log: EnrichedLog) => isActivityByUser(log, currentUser);
 
   const filteredActivities = useMemo(() => {
     return allActivities.filter(log => {

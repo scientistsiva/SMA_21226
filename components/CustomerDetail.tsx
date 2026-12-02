@@ -12,6 +12,7 @@ import { generatePaymentReminder } from '../services/geminiService';
 import { startAudioRecording, stopAudioRecording, listenForBalance, listenForSpeechText, extractNumberFromText, requestWakeLock, releaseWakeLock } from '../services/voiceUtils';
 import { addToSyncQueue } from '../services/syncService';
 import { isDeadlinePassed, getDueDateInfo, addGlobalActivityLog } from '../services/storageService';
+import { computeActorKey } from '../services/authService';
 import { TranslationKeys } from '../constants/translations';
 
 interface CustomerDetailProps {
@@ -166,8 +167,10 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
   // Manual Follow-up Date State
   const [manualFollowUpDate, setManualFollowUpDate] = useState<string>(() => getInitialFollowUpDate(customer));
 
-  // Sync if prop changes
+  // Sync if prop changes (avoid clobbering unsaved edits on the same customer during live sync)
   useEffect(() => {
+    const isSameRecord = Boolean(customer.id && formData.id === customer.id);
+    if (isEditing && isSameRecord) return;
     setFormData(customer);
     setManualFollowUpDate(getInitialFollowUpDate(customer));
     setIsEditing(!customer.id);
@@ -266,11 +269,13 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
   };
 
   const addActivityLog = (type: ActivityType, details: string, outcome?: CallOutcome, audioUrl?: string) => {
+    const actorKey = computeActorKey(user.name, user.emailOrPhone) || undefined;
     const newLog: ActivityLog = {
       id: crypto.randomUUID(),
       type,
       userId: user.id,
       userName: user.name,
+      actorKey,
       timestamp: new Date().toISOString(),
       details,
       callOutcome: outcome,
@@ -1499,6 +1504,14 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
                    <span>{formData.phone}</span>
                  )}
               </div>
+              {(formData.createdByName || formData.updatedByName) && (
+                <p className="text-xs text-slate-400 mt-1.5">
+                  Added by <span className="font-medium text-slate-600">{formData.createdByName || formData.updatedByName}</span>
+                  {formData.updatedByName && formData.createdByName && formData.updatedByName !== formData.createdByName && (
+                    <> · Updated by <span className="font-medium text-slate-600">{formData.updatedByName}</span></>
+                  )}
+                </p>
+              )}
             </div>
           )}
         </div>

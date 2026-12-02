@@ -4,12 +4,12 @@ import {
   TrendingUp, FileSpreadsheet, Menu, X, FileText, Trash2, Settings,
   Sparkles, Languages, FolderOpen, ChevronDown, ChevronUp, LogOut, User as UserIcon, History,
   CheckCircle, XCircle, PhoneMissed, CalendarClock, BellRing, Globe, PieChart, Cloud, UploadCloud, Phone, RefreshCw, Calendar, Wallet,
-  Zap, ArrowRight, Users2, Camera, Edit3, UserPlus, CalendarRange
+  Zap, ArrowRight, Users2, Camera, Edit3, UserPlus, CalendarRange, UserCheck
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell 
 } from 'recharts';
-import { Customer, Language, SheetMetadata, AppSettings, User } from '../types';
+import { Customer, Language, SheetMetadata, AppSettings, User, TeamMember } from '../types';
 import {
   exportToCSV,
   exportCallReport,
@@ -18,6 +18,7 @@ import {
   isDeadlinePassed,
   getDueDateInfo
 } from '../services/storageService';
+import { isCustomerByUser } from '../services/authService';
 import { getSyncQueue, performSmartSync, clearSyncQueue } from '../services/syncService';
 import { TranslationKeys } from '../constants/translations';
 import { UserProfileModal } from './UserProfileModal';
@@ -42,6 +43,10 @@ interface DashboardProps {
   onOpenYearDocuments: () => void;
   onLogout: () => void;
   user: User | null;
+  teamMembers?: TeamMember[];
+  isCloudSynced?: boolean;
+  isCloudConnecting?: boolean;
+  onConnectCloudSync?: () => void;
   isTranslating: boolean;
   translationProgress: number; // New prop for progress
   language: Language;
@@ -94,6 +99,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenYearDocuments,
   onLogout,
   user,
+  teamMembers = [],
+  isCloudSynced = false,
+  isCloudConnecting = false,
+  onConnectCloudSync,
   isTranslating,
   translationProgress,
   language,
@@ -103,7 +112,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onUserUpdated
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [filter, setFilter] = useState<'ALL' | 'DEBT' | 'CONNECTED' | 'FAILED' | 'FOLLOW_UP'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'MY_WORK' | 'DEBT' | 'CONNECTED' | 'FAILED' | 'FOLLOW_UP'>('ALL');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showTop10, setShowTop10] = useState(false);
   
@@ -162,8 +171,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
     let failed = 0;
     let deadline = 0;
     let followUp = 0;
+    let myWork = 0;
 
     customers.forEach(c => {
+      if (isCustomerByUser(c, user)) {
+        myWork++;
+      }
+
       // Check calls today
       const todayLogs = c.activityLogs?.filter(l => l.type === 'CALL' && new Date(l.timestamp).toDateString() === today);
       
@@ -199,8 +213,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     });
 
-    return { connected, failed, deadline, followUp };
-  }, [customers]);
+    return { connected, failed, deadline, followUp, myWork };
+  }, [customers, user]);
 
   const filteredCustomers = useMemo(() => {
     const today = new Date().toDateString();
@@ -214,7 +228,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
       // 2. Filter Logic
       let matchesFilter = true;
       
-      if (filter === 'DEBT') {
+      if (filter === 'MY_WORK') {
+        matchesFilter = isCustomerByUser(c, user);
+      } else if (filter === 'DEBT') {
         matchesFilter = c.balance > 0;
       } else if (filter === 'CONNECTED') {
         matchesFilter = c.activityLogs?.some(l => 
@@ -252,7 +268,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       return matchesSearch && matchesFilter;
     });
-  }, [customers, searchTerm, filter]);
+  }, [customers, searchTerm, filter, user]);
 
   const stats = useMemo(() => {
     const totalBalance = customers.reduce((acc, c) => acc + (c.balance || 0), 0);
@@ -582,8 +598,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        {/* App User Name Display Bar - Located below the entire Total Due / Stats Box */}
-        <div className="mt-3 bg-white/15 backdrop-blur-md border border-white/20 px-3.5 py-2 rounded-xl flex items-center justify-between text-white text-xs font-semibold shadow-sm">
+        {/* App User Name Display Bar - Tap to edit Name & Mobile Number */}
+        <button
+          type="button"
+          onClick={() => setIsProfileModalOpen(true)}
+          className="mt-3 w-full bg-white/15 hover:bg-white/20 backdrop-blur-md border border-white/20 px-3.5 py-2 rounded-xl flex items-center justify-between text-white text-xs font-semibold shadow-sm transition-colors text-left"
+          title="Tap to update App User Name or Mobile Number"
+        >
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center text-white overflow-hidden border border-white/30 shrink-0">
               {user?.avatar ? (
@@ -597,6 +618,50 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <span className="font-extrabold text-white text-xs bg-white/25 px-2.5 py-1 rounded-lg border border-white/20 shadow-2xs truncate max-w-[200px]" title={user?.name || 'App User'}>
             {user?.name || 'App User'}
           </span>
+        </button>
+
+        {/* Merged SMES Team Sync Status */}
+        <div className="mt-2.5 px-1 flex items-center justify-between gap-2 text-xs text-blue-100">
+          {isCloudSynced ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex -space-x-1.5 shrink-0">
+                  {teamMembers.slice(0, 4).map((m) => (
+                    <div
+                      key={m.uid}
+                      className="w-5 h-5 rounded-full bg-white/20 border border-brand-700 overflow-hidden flex items-center justify-center text-[9px] font-bold text-white"
+                      title={m.displayName}
+                    >
+                      {m.avatar ? (
+                        <img src={m.avatar} alt={m.displayName} className="w-full h-full object-cover" />
+                      ) : (
+                        m.displayName.charAt(0).toUpperCase()
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <span className="truncate font-medium">
+                  Merged Team · {Math.max(1, teamMembers.length)} synced {teamMembers.length === 1 ? 'user' : 'users'}
+                </span>
+              </div>
+              <span className="text-emerald-200 font-semibold shrink-0 whitespace-nowrap">Live Sync</span>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-blue-200">Local device only · Merge with SMES users</span>
+              {onConnectCloudSync && (
+                <button
+                  type="button"
+                  onClick={onConnectCloudSync}
+                  disabled={isCloudConnecting}
+                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-white text-brand-800 hover:bg-blue-50 font-bold text-xs flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-sm transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw size={12} className={isCloudConnecting ? 'animate-spin' : ''} />
+                  <span>{isCloudConnecting ? 'Syncing...' : 'Merge & Sync'}</span>
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -800,6 +865,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {t.allCustomers}
             </button>
 
+            <button 
+              onClick={() => setFilter('MY_WORK')}
+              className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-all flex items-center gap-1 border shadow-sm ${
+                filter === 'MY_WORK' 
+                  ? 'bg-brand-600 text-white border-brand-600 shadow-brand-200' 
+                  : 'bg-brand-50 text-brand-700 border-brand-200 hover:bg-brand-100'
+              }`}
+            >
+              <UserCheck size={14} className={filter === 'MY_WORK' ? 'text-white' : 'text-brand-600'} />
+              My Work
+              <span className={`ml-1 text-xs px-1.5 py-0.5 rounded-full tabular-nums ${filter === 'MY_WORK' ? 'bg-white/20' : 'bg-brand-200/60'}`}>
+                {counts.myWork}
+              </span>
+            </button>
+
             {/* Connected Button: Enhanced Green styling */}
             <button 
               onClick={() => setFilter('CONNECTED')}
@@ -910,6 +990,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             </span>
                          )}
                       </div>
+                      {(customer.createdByName || customer.updatedByName) && (
+                        <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                          Added by {customer.createdByName || customer.updatedByName}
+                          {customer.updatedByName && customer.createdByName && customer.updatedByName !== customer.createdByName
+                            ? ` · Updated by ${customer.updatedByName}`
+                            : ''}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="text-right shrink-0 ml-2 tabular-nums">

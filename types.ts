@@ -31,6 +31,7 @@ export interface ActivityLog {
   type: ActivityType;
   userId: string;
   userName: string;
+  actorKey?: string;
   timestamp: string;
   details: string;
   callOutcome?: CallOutcome; // New field for smart call tracking
@@ -68,6 +69,12 @@ export interface Customer {
   followUpSetAt?: string; // ISO timestamp string when followUpDuration was set
   lastDateStatus?: string; // Latest status summary for Last Date follow-up
   lastDateStatusAt?: string; // ISO timestamp of latest Last Date status update
+  createdByUid?: string; // Firebase UID of creator
+  createdByName?: string; // Display name of SMES user who added this customer
+  createdByKey?: string; // Deterministic Name+Phone hash for cross-device creator matching
+  updatedByUid?: string; // Firebase UID of last updater
+  updatedByName?: string; // Display name of SMES user who last updated this customer
+  updatedByKey?: string; // Deterministic Name+Phone hash for cross-device updater matching
   callHistory?: CallRecord[]; // Kept for backward compatibility
   activityLogs?: ActivityLog[]; // New: Full audit trail
 }
@@ -79,6 +86,17 @@ export interface SheetMetadata {
   updatedAt: string;
   customerCount: number;
   totalBalance?: number; // New: Tracks total balance for the sheet
+  createdByName?: string;
+}
+
+export interface TeamMember {
+  uid: string;
+  displayName: string;
+  avatar?: string;
+  position?: string;
+  actorKey?: string;
+  joinedAt?: string;
+  lastActiveAt?: string;
 }
 
 export interface YearArchiveRecord {

@@ -1,5 +1,5 @@
 import { Customer, SheetMetadata, BackupData, User, ActivityLog, ActivityType, CallOutcome, YearArchiveRecord } from '../types';
-import { getCurrentUser } from './authService';
+import { getCurrentUser, computeActorKey } from './authService';
 
 // Helper to get shared keys so all app users/team members can view all sheets, logs, and statistics
 const getKeys = () => {
@@ -75,6 +75,7 @@ export const addGlobalActivityLog = (
     const user = getCurrentUser();
     const userId = user ? user.id : 'guest';
     const userName = user ? user.name : 'User';
+    const actorKey = computeActorKey(user?.name, user?.emailOrPhone);
     const { GLOBAL_LOGS } = getKeys();
 
     const logs = getGlobalActivityLogs();
@@ -83,6 +84,7 @@ export const addGlobalActivityLog = (
       type,
       userId,
       userName,
+      actorKey: actorKey || undefined,
       timestamp: new Date().toISOString(),
       details,
       ...extra
@@ -743,4 +745,48 @@ export const getYearArchiveSnapshot = (): {
 
   const availableYears = Array.from(yearSet).sort((a, b) => b - a);
   return { sheets, records, availableYears };
+};
+
+export const replaceLocalWorkspaceSnapshot = (
+  cloudSheets: SheetMetadata[],
+  customersBySheet: Record<string, Customer[]>,
+  cloudGlobalLogs?: ActivityLog[]
+) => {
+  try {
+    const { METADATA, DATA_PREFIX, GLOBAL_LOGS } = getKeys();
+    const activeIds = new Set(cloudSheets.map(s => s.id));
+
+    // Remove stale sheet data keys that no longer exist in cloud
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(DATA_PREFIX)) {
+        const sheetId = k.slice(DATA_PREFIX.length);
+        if (!activeIds.has(sheetId)) {
+          keysToRemove.push(k);
+        }
+      }
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+
+    // Write fresh sheet customer lists and recomputed metadata
+    const sortedSheets = [...cloudSheets].sort(
+      (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
+    );
+    localStorage.setItem(METADATA, JSON.stringify(sortedSheets));
+
+    sortedSheets.forEach(s => {
+      const list = customersBySheet[s.id] || [];
+      localStorage.setItem(`${DATA_PREFIX}${s.id}`, JSON.stringify(list));
+    });
+
+    if (cloudGlobalLogs) {
+      const sortedLogs = [...cloudGlobalLogs]
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+        .slice(0, 2000);
+      localStorage.setItem(GLOBAL_LOGS, JSON.stringify(sortedLogs));
+    }
+  } catch (e) {
+    console.warn("Failed updating local workspace snapshot", e);
+  }
 };

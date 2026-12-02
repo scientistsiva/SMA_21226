@@ -4,7 +4,7 @@ import {
   X, AlertTriangle, CheckCircle, RefreshCw, KeyRound, ArrowLeft,
   Sparkles, Building2, Upload
 } from 'lucide-react';
-import { loginWithOtpAndProfile, setupRecaptcha, verifyFirebaseOtp } from '../services/authService';
+import { loginWithGoogle, loginWithOtpAndProfile, setupRecaptcha, verifyFirebaseOtp } from '../services/authService';
 import { User as AppUser } from '../types';
 
 interface LoginScreenProps {
@@ -29,6 +29,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
   // Status State
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
@@ -48,6 +49,32 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       if (interval) clearInterval(interval);
     };
   }, [step, resendTimer]);
+
+  // Google Sign-In for Live Multi-User Team Sync
+  const handleGoogleLogin = async () => {
+    setError('');
+    setInfoMessage('');
+    setGoogleLoading(true);
+    try {
+      const cleanPhone = phone.replace(/\D/g, '');
+      const fullPhone = cleanPhone.length >= 6 ? `${countryCode} ${cleanPhone}` : undefined;
+      const googleUser = await loginWithGoogle({
+        name: name.trim() || undefined,
+        phone: fullPhone,
+        avatar: photoUrl || undefined
+      });
+      if (googleUser) {
+        onLoginSuccess(googleUser);
+      }
+    } catch (err: any) {
+      const msg = err?.code === 'auth/popup-closed-by-user'
+        ? 'Google sign-in was cancelled. Please try again.'
+        : (err?.message || 'Google sign-in failed. Please try again.');
+      setError(msg);
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   // Photo Upload Handler
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -221,7 +248,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
             {/* Title */}
             <div className="text-center">
               <h2 className="text-lg font-bold text-white">Create / Access Profile</h2>
-              <p className="text-slate-400 text-xs mt-1">Enter your details and mobile number to receive OTP</p>
+              <p className="text-slate-400 text-xs mt-1">
+                Enter your Name & Mobile Number to restore your customer records & activity on this device
+              </p>
             </div>
 
             {/* Photo Upload Section */}
@@ -321,22 +350,55 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
             </div>
 
-            {/* Send OTP Button */}
-            <button 
-              onClick={handleSendOtp}
-              disabled={loading}
-              className="w-full bg-brand-600 hover:bg-brand-500 active:scale-[0.98] text-white py-4 rounded-2xl font-bold shadow-lg shadow-brand-950/80 flex items-center justify-center gap-2 transition-all disabled:opacity-50 text-base border border-brand-500"
-            >
-              {loading ? (
-                <>
-                  <RefreshCw size={18} className="animate-spin" /> Sending OTP...
-                </>
-              ) : (
-                <>
-                  Send OTP Code <ArrowRight size={18} />
-                </>
-              )}
-            </button>
+            {/* Primary: Google Live Team Sync (binds entered Name & Phone if provided) */}
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={googleLoading || loading}
+                className="w-full min-h-[48px] bg-white hover:bg-slate-100 active:scale-[0.98] text-slate-900 py-3.5 px-4 rounded-2xl font-bold shadow-lg flex items-center justify-center gap-3 transition-all disabled:opacity-60 text-sm whitespace-nowrap"
+              >
+                {googleLoading ? (
+                  <>
+                    <RefreshCw size={18} className="animate-spin text-brand-600" />
+                    <span>Connecting Team Sync...</span>
+                  </>
+                ) : (
+                  <>
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.95 2.31-2.02 3.02l3.27 2.54c1.91-1.76 3.01-4.35 3.01-7.43 0-.71-.06-1.4-.18-2.03H12z" />
+                      <path fill="#34A853" d="M12 22c2.73 0 5.02-.9 6.69-2.44l-3.27-2.54c-.91.61-2.07.97-3.42.97-2.63 0-4.86-1.77-5.65-4.16H2.97v2.61C4.63 19.74 8.05 22 12 22z" />
+                      <path fill="#4A90E2" d="M6.35 13.83A5.99 5.99 0 0 1 6.03 12c0-.64.11-1.26.32-1.83V7.56H2.97A9.97 9.97 0 0 0 2 12c0 1.61.39 3.13 1.07 4.44l3.28-2.61z" />
+                      <path fill="#FBBC05" d="M12 6.01c1.48 0 2.81.51 3.86 1.51l2.89-2.89C17.01 2.99 14.73 2 12 2 8.05 2 4.63 4.26 2.97 7.56l3.38 2.61c.79-2.39 3.02-4.16 5.65-4.16z" />
+                    </svg>
+                    <span>Continue with Google (Live Team Sync)</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center gap-3">
+                <div className="h-px flex-1 bg-slate-800" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">or mobile OTP</span>
+                <div className="h-px flex-1 bg-slate-800" />
+              </div>
+
+              {/* Secondary: Send OTP Button */}
+              <button 
+                onClick={handleSendOtp}
+                disabled={loading || googleLoading}
+                className="w-full min-h-[48px] bg-brand-600 hover:bg-brand-500 active:scale-[0.98] text-white py-3.5 rounded-2xl font-bold shadow-lg shadow-brand-950/80 flex items-center justify-center gap-2 transition-all disabled:opacity-50 text-sm border border-brand-500"
+              >
+                {loading ? (
+                  <>
+                    <RefreshCw size={18} className="animate-spin" /> Sending OTP...
+                  </>
+                ) : (
+                  <>
+                    Send OTP Code <ArrowRight size={18} />
+                  </>
+                )}
+              </button>
+            </div>
 
           </div>
         )}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, User, Camera, Upload, Check, Trash2, Edit3, Image as ImageIcon, Sparkles } from 'lucide-react';
+import { X, User, Camera, Upload, Check, Trash2, Edit3, Smartphone } from 'lucide-react';
 import { User as UserType } from '../types';
 import { updateUserProfile } from '../services/authService';
 
@@ -17,6 +17,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onUserUpdated,
 }) => {
   const [name, setName] = useState(user?.name || '');
+  const [phone, setPhone] = useState(user?.emailOrPhone || '');
   const [position, setPosition] = useState(user?.position || 'Staff');
   const [avatar, setAvatar] = useState(user?.avatar || '');
   const [previewError, setPreviewError] = useState(false);
@@ -25,6 +26,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   useEffect(() => {
     if (user) {
       setName(user.name || '');
+      setPhone(user.emailOrPhone || '');
       setPosition(user.position || 'Staff');
       setAvatar(user.avatar || '');
       setPreviewError(false);
@@ -62,6 +64,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     const updated = updateUserProfile({
       name: name.trim(),
+      emailOrPhone: phone.trim(),
       avatar: avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=0ea5e9&color=fff`,
       position: position.trim() || 'Staff'
     });
@@ -188,6 +191,26 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 required
               />
             </div>
+          </div>
+
+          {/* Mobile Number Field */}
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">
+              Mobile Phone Number
+            </label>
+            <div className="relative">
+              <Smartphone size={16} className="absolute left-3 top-2.5 text-gray-400" />
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="e.g. +91 98765 43210"
+                className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none text-xs font-bold text-gray-900 tabular-nums"
+              />
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1">
+              Matching your Name & Number loads all work performed by your account on any device.
+            </p>
           </div>
 
           {/* Action Buttons */}

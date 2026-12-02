@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Customer, ActivityLog, AppSettings, User as UserType } from '../types';
 import { getGlobalActivityLogs, getSheetList, loadSheetData } from '../services/storageService';
+import { isActivityByUser } from '../services/authService';
 import { TranslationKeys } from '../constants/translations';
 
 interface PaymentUpdatesModalProps {
@@ -90,12 +91,7 @@ export const PaymentUpdatesModal: React.FC<PaymentUpdatesModalProps> = ({
   }, [customers, isOpen]);
 
   // Check if a log item belongs to the currently logged in app user
-  const isMyLog = (item: PaymentLogItem) => {
-    if (!user) return false;
-    if (item.userId && user.id && item.userId === user.id) return true;
-    if (item.userName && user.name && item.userName.trim().toLowerCase() === user.name.trim().toLowerCase()) return true;
-    return false;
-  };
+  const isMyLog = (item: PaymentLogItem) => isActivityByUser(item, user);
 
   // Filtered List
   const filteredLogs = useMemo(() => {
