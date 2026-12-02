@@ -207,3 +207,59 @@ export const translateCustomersToTamil = async (customers: Customer[], onProgres
 
   return translatedCustomers;
 };
+
+export interface YearArchiveSummaryInput {
+  year: number;
+  totalProfiles: number;
+  documentCount: number;
+  totalBilled: number;
+  totalBalance: number;
+  paidCount: number;
+  dueCount: number;
+  peakMonthLabel: string;
+  peakMonthCount: number;
+  topDueNames: string[];
+  currencySymbol: string;
+}
+
+export const analyzeYearArchiveWithAI = async (
+  input: YearArchiveSummaryInput,
+  language: Language
+): Promise<string> => {
+  const collectionPct = input.totalBilled > 0
+    ? Math.max(0, Math.min(100, Math.round(((input.totalBilled - input.totalBalance) / input.totalBilled) * 100)))
+    : (input.totalProfiles > 0 ? Math.round((input.paidCount / input.totalProfiles) * 100) : 0);
+
+  const localFallback = () => {
+    const dueList = input.topDueNames.length > 0 ? input.topDueNames.slice(0, 3).join(', ') : 'None';
+    if (language === 'ta') {
+      return `${input.year} ஆண்டில் (01.01.${input.year} – 31.12.${input.year}) மொத்தம் ${input.totalProfiles} வாடிக்கையாளர் பதிவுகள் மற்றும் ${input.documentCount} ஆவணங்கள் உள்ளன. வசூல் விகிதம் ~${collectionPct}% (${input.paidCount} முடிந்தது, ${input.dueCount} நிலுவை). அதிக பதிவுகள் ${input.peakMonthLabel} மாதத்தில் (${input.peakMonthCount}) பதிவாகியுள்ளன. முன்னுரிமை நிலுவை வாடிக்கையாளர்கள்: ${dueList}.`;
+    }
+    return `In ${input.year} (01.01.${input.year} – 31.12.${input.year}), ${input.totalProfiles} customer profiles across ${input.documentCount} documents show an estimated ${collectionPct}% recovery rate (${input.paidCount} cleared, ${input.dueCount} with balance due of ${input.currencySymbol}${Math.round(input.totalBalance).toLocaleString('en-IN')}). Peak activity occurred in ${input.peakMonthLabel} (${input.peakMonthCount} profiles). Priority accounts for follow-up: ${dueList}.`;
+  };
+
+  if (!process.env.GEMINI_API_KEY || input.totalProfiles === 0) {
+    return localFallback();
+  }
+
+  try {
+    const ai = getAi();
+    const langInstruction = language === 'ta' ? 'Respond concisely in Tamil script.' : 'Respond concisely in plain English.';
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: `Analyze this annual customer document archive for ${input.year} (01.01.${input.year} to 31.12.${input.year}) and provide 3 crisp, practical executive insights (recovery progress, peak period, and next action):
+      - Total Customer Profiles: ${input.totalProfiles}
+      - Uploaded Documents/Sheets: ${input.documentCount}
+      - Total Billed Amount: ${input.currencySymbol}${Math.round(input.totalBilled)}
+      - Remaining Balance Due: ${input.currencySymbol}${Math.round(input.totalBalance)}
+      - Cleared Accounts: ${input.paidCount}, Unpaid Accounts: ${input.dueCount}
+      - Peak Month: ${input.peakMonthLabel} (${input.peakMonthCount} profiles)
+      - Highest Balance Customers: ${input.topDueNames.join(', ') || 'None'}
+      ${langInstruction} Keep under 85 words. Do not use markdown code fences.`,
+    });
+    return response.text ? response.text.trim() : localFallback();
+  } catch (error) {
+    console.warn("AI Year Archive fallback used:", error);
+    return localFallback();
+  }
+};

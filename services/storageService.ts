@@ -1,4 +1,4 @@
-import { Customer, SheetMetadata, BackupData, User, ActivityLog, ActivityType, CallOutcome } from '../types';
+import { Customer, SheetMetadata, BackupData, User, ActivityLog, ActivityType, CallOutcome, YearArchiveRecord } from '../types';
 import { getCurrentUser } from './authService';
 
 // Helper to get shared keys so all app users/team members can view all sheets, logs, and statistics
@@ -478,7 +478,14 @@ const triggerDownload = (content: string, fileName: string, mimeType: string) =>
 };
 
 // --- Smart Due Date Passed Checker ---
-const parseStartOfDayLocal = (dateStr: string): Date | null => {
+export const toLocalYMD = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+export const parseStartOfDayLocal = (dateStr: string): Date | null => {
   if (!dateStr) return null;
   const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (ymdMatch) {
@@ -549,7 +556,7 @@ export const getCustomerDueDate = (c: Customer): Date | null => {
   return null;
 };
 
-export const getDueDateInfo = (c: Customer): { dueDate: Date; formattedWithDay: string; isReached: boolean } | null => {
+export const getDueDateInfo = (c: Customer): { dueDate: Date; ymd: string; formattedWithDay: string; isReached: boolean } | null => {
   const dueDate = getCustomerDueDate(c);
   if (!dueDate) return null;
   const todayStart = new Date();
@@ -557,6 +564,7 @@ export const getDueDateInfo = (c: Customer): { dueDate: Date; formattedWithDay: 
   const isReached = Boolean(c.balance && c.balance > 0 && todayStart.getTime() >= dueDate.getTime());
   return {
     dueDate,
+    ymd: toLocalYMD(dueDate),
     formattedWithDay: formatDateWithDay(dueDate),
     isReached
   };
@@ -570,4 +578,169 @@ export const isDeadlinePassed = (c: Customer): boolean => {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   return todayStart.getTime() >= dueDate.getTime();
+};
+
+export const matchesLastDateFilter = (
+  c: Customer,
+  targetYmd: string,
+  mode: 'EXACT' | 'UP_TO'
+): boolean => {
+  if (!c) return false;
+  const dueDate = getCustomerDueDate(c);
+  if (!dueDate) return false;
+
+  const todayStr = new Date().toDateString();
+  const updatedToday = Boolean(
+    c.lastDateStatusAt && new Date(c.lastDateStatusAt).toDateString() === todayStr
+  );
+
+  if ((!c.balance || c.balance <= 0) && !updatedToday) {
+    return false;
+  }
+
+  const targetDate = parseStartOfDayLocal(targetYmd);
+  if (!targetDate) return false;
+
+  if (mode === 'EXACT') {
+    return dueDate.getTime() === targetDate.getTime();
+  }
+  return dueDate.getTime() <= targetDate.getTime();
+};
+
+// --- Smart Year Documents & Full History Archive Helpers ---
+
+export const parseFlexibleCustomerDate = (raw: string | number | undefined | null): Date | null => {
+  if (raw === undefined || raw === null) return null;
+
+  if (typeof raw === 'number') {
+    if (raw > 25000 && raw < 80000) {
+      const utcMs = Date.UTC(1899, 11, 30) + Math.round(raw) * 86400000;
+      const utcDate = new Date(utcMs);
+      return new Date(utcDate.getUTCFullYear(), utcDate.getUTCMonth(), utcDate.getUTCDate(), 0, 0, 0, 0);
+    }
+    return null;
+  }
+
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+
+  // 1. Pure Excel serial number string (e.g., "45658")
+  if (/^\d{5}(\.\d+)?$/.test(trimmed)) {
+    const serial = parseFloat(trimmed);
+    if (serial > 25000 && serial < 80000) {
+      const utcMs = Date.UTC(1899, 11, 30) + Math.round(serial) * 86400000;
+      const utcDate = new Date(utcMs);
+      return new Date(utcDate.getUTCFullYear(), utcDate.getUTCMonth(), utcDate.getUTCDate(), 0, 0, 0, 0);
+    }
+  }
+
+  // 2. ISO YYYY-MM-DD (exact local date, no UTC shift)
+  const ymdMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(trimmed);
+  if (ymdMatch) {
+    const y = parseInt(ymdMatch[1], 10);
+    const m = parseInt(ymdMatch[2], 10) - 1;
+    const d = parseInt(ymdMatch[3], 10);
+    const date = new Date(y, m, d, 0, 0, 0, 0);
+    if (date.getFullYear() === y && date.getMonth() === m && date.getDate() === d) {
+      return date;
+    }
+  }
+
+  // 3. DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (and 2-digit year)
+  const dmyMatch = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$/.exec(trimmed);
+  if (dmyMatch) {
+    const d = parseInt(dmyMatch[1], 10);
+    const m = parseInt(dmyMatch[2], 10) - 1;
+    let y = parseInt(dmyMatch[3], 10);
+    if (y < 100) y += y >= 70 ? 1900 : 2000;
+    const date = new Date(y, m, d, 0, 0, 0, 0);
+    if (date.getFullYear() === y && date.getMonth() === m && date.getDate() === d) {
+      return date;
+    }
+  }
+
+  // 4. Fallback native parser (ISO timestamps, text dates like "14 Jan 2025")
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) {
+    const yr = parsed.getFullYear();
+    if (yr >= 1990 && yr <= 2100) {
+      return new Date(yr, parsed.getMonth(), parsed.getDate(), 0, 0, 0, 0);
+    }
+  }
+
+  return null;
+};
+
+export const getCustomerEffectiveDate = (c: Customer, sheetFallbackIso?: string): Date => {
+  const fromCustomerDate = parseFlexibleCustomerDate(c.date);
+  if (fromCustomerDate) return fromCustomerDate;
+
+  if (c.activityLogs && c.activityLogs.length > 0) {
+    const createLog = c.activityLogs.find(l => l.type === 'CREATE');
+    if (createLog) {
+      const fromCreate = parseFlexibleCustomerDate(createLog.timestamp);
+      if (fromCreate) return fromCreate;
+    }
+    const sortedLogs = [...c.activityLogs].sort(
+      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+    );
+    const fromFirstLog = parseFlexibleCustomerDate(sortedLogs[0]?.timestamp);
+    if (fromFirstLog) return fromFirstLog;
+  }
+
+  const fromFollowUp = parseFlexibleCustomerDate(c.followUpDate || c.promisedPaymentDate);
+  if (fromFollowUp) return fromFollowUp;
+
+  const fromSheet = parseFlexibleCustomerDate(sheetFallbackIso);
+  if (fromSheet) return fromSheet;
+
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+};
+
+export const getYearArchiveSnapshot = (): {
+  sheets: SheetMetadata[];
+  records: YearArchiveRecord[];
+  availableYears: number[];
+} => {
+  const sheets = getSheetList();
+  const records: YearArchiveRecord[] = [];
+  const yearSet = new Set<number>();
+
+  const currentYear = new Date().getFullYear();
+  yearSet.add(currentYear);
+  yearSet.add(currentYear - 1);
+
+  sheets.forEach(sheet => {
+    const sheetCreated = parseFlexibleCustomerDate(sheet.createdAt);
+    const sheetUpdated = parseFlexibleCustomerDate(sheet.updatedAt);
+    if (sheetCreated) yearSet.add(sheetCreated.getFullYear());
+    if (sheetUpdated) yearSet.add(sheetUpdated.getFullYear());
+
+    const sheetNameYearMatch = /\b(20\d{2})\b/.exec(sheet.name || '');
+    if (sheetNameYearMatch) {
+      yearSet.add(parseInt(sheetNameYearMatch[1], 10));
+    }
+
+    const sheetCustomers = loadSheetData(sheet.id);
+    sheetCustomers.forEach(customer => {
+      if (!customer) return;
+      const recordDate = getCustomerEffectiveDate(customer, sheet.createdAt || sheet.updatedAt);
+      const year = recordDate.getFullYear();
+      yearSet.add(year);
+
+      records.push({
+        customer,
+        sheetId: sheet.id,
+        sheetName: sheet.name,
+        sheetCreatedAt: sheet.createdAt,
+        recordDate,
+        year,
+        monthIndex: recordDate.getMonth()
+      });
+    });
+  });
+
+  const availableYears = Array.from(yearSet).sort((a, b) => b - a);
+  return { sheets, records, availableYears };
 };

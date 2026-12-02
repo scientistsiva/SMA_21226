@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { Customer, ActivityLog, Language, AppSettings, User as AppUser, ActivityType, CallOutcome } from '../types';
 import { generatePaymentReminder } from '../services/geminiService';
-import { startAudioRecording, stopAudioRecording, listenForBalance, extractNumberFromText, requestWakeLock, releaseWakeLock } from '../services/voiceUtils';
+import { startAudioRecording, stopAudioRecording, listenForBalance, listenForSpeechText, extractNumberFromText, requestWakeLock, releaseWakeLock } from '../services/voiceUtils';
 import { addToSyncQueue } from '../services/syncService';
 import { isDeadlinePassed, getDueDateInfo, addGlobalActivityLog } from '../services/storageService';
 import { TranslationKeys } from '../constants/translations';
@@ -97,8 +97,10 @@ const getSmartWhatsappNumber = (rawPhone: string) => {
 export const CustomerDetail: React.FC<CustomerDetailProps> = ({ 
   customer, onBack, onUpdate, onDelete, language, settings, user, t 
 }) => {
-  const [isEditing, setIsEditing] = useState(false);
+  const isNewCustomer = !customer.id;
+  const [isEditing, setIsEditing] = useState(!customer.id);
   const [formData, setFormData] = useState<Customer>(customer);
+  const [formError, setFormError] = useState<string | null>(null);
   const [aiMessage, setAiMessage] = useState<string>('');
   const [isLoadingAi, setIsLoadingAi] = useState(false);
   const [showHistory, setShowHistory] = useState(true); 
@@ -151,10 +153,15 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
   
-  // Voice State
+  // Voice State (Balance)
   const [isRecording, setIsRecording] = useState(false);
   const [tempAudio, setTempAudio] = useState<string | null>(null);
   const [recognitionText, setRecognitionText] = useState('');
+
+  // Voice State (Live Name Auto-Typing)
+  const [isNameListening, setIsNameListening] = useState(false);
+  const [nameVoiceError, setNameVoiceError] = useState<string | null>(null);
+  const nameSpeechRef = useRef<any>(null);
 
   // Manual Follow-up Date State
   const [manualFollowUpDate, setManualFollowUpDate] = useState<string>(() => getInitialFollowUpDate(customer));
@@ -163,7 +170,19 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
   useEffect(() => {
     setFormData(customer);
     setManualFollowUpDate(getInitialFollowUpDate(customer));
+    setIsEditing(!customer.id);
+    setFormError(null);
+    setNameVoiceError(null);
   }, [customer]);
+
+  // Cleanup live name speech recognition on unmount
+  useEffect(() => {
+    return () => {
+      if (nameSpeechRef.current) {
+        try { nameSpeechRef.current.abort(); } catch {}
+      }
+    };
+  }, []);
 
   // Sync payment amount when modal opens
   useEffect(() => {
@@ -307,34 +326,119 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
      setPaymentEntryAmount('');
   };
 
+  const formatSpokenName = (raw: string): string => {
+    const cleaned = raw.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '';
+    if (language === 'ta') return cleaned;
+    return cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase());
+  };
+
+  const handleToggleNameMic = () => {
+    setNameVoiceError(null);
+    if (isNameListening) {
+      if (nameSpeechRef.current) {
+        try { nameSpeechRef.current.stop(); } catch {}
+        nameSpeechRef.current = null;
+      }
+      setIsNameListening(false);
+      return;
+    }
+
+    setIsNameListening(true);
+    const recognition = listenForSpeechText(
+      language,
+      (transcript) => {
+        const formatted = formatSpokenName(transcript);
+        if (formatted) {
+          setFormData(prev => ({ ...prev, name: formatted }));
+          setFormError(null);
+        }
+      },
+      () => {
+        setIsNameListening(false);
+        nameSpeechRef.current = null;
+      },
+      (errMsg) => {
+        setNameVoiceError(errMsg);
+        setIsNameListening(false);
+        nameSpeechRef.current = null;
+      }
+    );
+    nameSpeechRef.current = recognition;
+  };
+
   const handleSave = () => {
+    const trimmedName = formData.name.trim();
+    if (!trimmedName) {
+      setFormError('Please enter the customer name or tap the mic button to speak.');
+      return;
+    }
+
+    if (nameSpeechRef.current) {
+      try { nameSpeechRef.current.stop(); } catch {}
+      nameSpeechRef.current = null;
+      setIsNameListening(false);
+    }
+    setFormError(null);
+
+    const numericBalance = Number(formData.balance) || 0;
+    const numericTotal = Number(formData.totalAmount) || 0;
+
+    let syncedFollowUpDate = formData.followUpDate;
+    let syncedPromisedDate = formData.promisedPaymentDate;
+    if (manualFollowUpDate && /^\d{4}-\d{2}-\d{2}$/.test(manualFollowUpDate)) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(manualFollowUpDate);
+      if (match) {
+        const target = new Date(parseInt(match[1], 10), parseInt(match[2], 10) - 1, parseInt(match[3], 10), 12, 0, 0, 0);
+        if (!isNaN(target.getTime())) {
+          syncedFollowUpDate = manualFollowUpDate;
+          syncedPromisedDate = target.toISOString();
+        }
+      }
+    }
+
     // 1. Detect Changes (Audit)
     const changes: string[] = [];
-    let logType: ActivityType = 'UPDATE';
+    let logType: ActivityType = isNewCustomer ? 'CREATE' : 'UPDATE';
     let logDetails = '';
 
-    // Prioritize Voice Update
-    if (tempAudio) {
-       logType = 'VOICE_UPDATE';
-       logDetails = `Voice Update: "${recognitionText}" (Balance set to ${formData.balance})`;
+    if (isNewCustomer) {
+      logDetails = `Created new customer profile: ${trimmedName}`;
+    } else if (tempAudio) {
+      // Prioritize Voice Update
+      logType = 'VOICE_UPDATE';
+      logDetails = `Voice Update: "${recognitionText}" (Balance set to ${numericBalance})`;
     } else {
       // Standard Changes
-      if (formData.balance !== customer.balance) {
-        changes.push(`Balance changed from ${customer.balance} to ${formData.balance}`);
+      if (numericBalance !== customer.balance) {
+        changes.push(`Balance changed from ${customer.balance} to ${numericBalance}`);
       }
-      if (formData.totalAmount !== customer.totalAmount) {
-        changes.push(`Total changed from ${customer.totalAmount} to ${formData.totalAmount}`);
+      if (numericTotal !== customer.totalAmount) {
+        changes.push(`Total changed from ${customer.totalAmount} to ${numericTotal}`);
       }
       if (formData.phone !== customer.phone) changes.push(`Phone updated`);
       if (formData.address !== customer.address) changes.push(`Address updated`);
-      if (formData.name !== customer.name) changes.push(`Name changed to ${formData.name}`);
+      if (trimmedName !== customer.name) changes.push(`Name changed to ${trimmedName}`);
       if (formData.itemTaken !== customer.itemTaken) changes.push(`Item updated: ${formData.itemTaken}`);
       if (formData.notes !== customer.notes) changes.push(`Notes updated`);
+      if (syncedFollowUpDate !== customer.followUpDate) {
+        changes.push(syncedFollowUpDate ? `Last Date set to ${formatDate(syncedFollowUpDate)}` : `Last Date cleared`);
+      }
 
       logDetails = changes.length > 0 ? changes.join(', ') : 'Updated customer details';
     }
 
-    let updatedCustomer = { ...formData };
+    const updatedCustomer: Customer = {
+      ...formData,
+      name: trimmedName,
+      phone: formData.phone.trim(),
+      itemTaken: formData.itemTaken.trim(),
+      address: formData.address.trim(),
+      balance: numericBalance,
+      totalAmount: numericTotal,
+      followUpDate: syncedFollowUpDate,
+      promisedPaymentDate: syncedPromisedDate
+    };
     
     // Attach log (including audio if present)
     updatedCustomer.activityLogs = addActivityLog(
@@ -435,11 +539,15 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
             ctx.drawImage(img, 0, 0, width, height);
             const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
             
-            // Immediately update with log
-            const updatedLogs = addActivityLog('UPDATE', 'Updated profile photo');
-            const updatedCustomer = { ...formData, imageUrl: dataUrl, activityLogs: updatedLogs };
-            setFormData(updatedCustomer);
-            onUpdate(updatedCustomer);
+            if (isNewCustomer) {
+              setFormData(prev => ({ ...prev, imageUrl: dataUrl }));
+            } else {
+              // Immediately update with log for existing customer
+              const updatedLogs = addActivityLog('UPDATE', 'Updated profile photo');
+              const updatedCustomer = { ...formData, imageUrl: dataUrl, activityLogs: updatedLogs };
+              setFormData(updatedCustomer);
+              onUpdate(updatedCustomer);
+            }
           }
         };
         img.src = event.target?.result as string;
@@ -449,6 +557,10 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
   };
 
   const handleRemoveImage = () => {
+     if (isNewCustomer) {
+       setFormData(prev => ({ ...prev, imageUrl: undefined }));
+       return;
+     }
      const updatedLogs = addActivityLog('UPDATE', 'Removed profile photo');
      const updatedCustomer = { ...formData, imageUrl: undefined, activityLogs: updatedLogs };
      setFormData(updatedCustomer);
@@ -637,6 +749,18 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
     target.setHours(12, 0, 0, 0);
     const ymd = toLocalYMD(target);
 
+    if (isEditing) {
+      setManualFollowUpDate(ymd);
+      setFormData(prev => ({
+        ...prev,
+        followUpDuration: days,
+        followUpSetAt: now.toISOString(),
+        followUpDate: ymd,
+        promisedPaymentDate: target.toISOString()
+      }));
+      return;
+    }
+
     const updatedLogs = addActivityLog('UPDATE', `Set follow-up duration to ${days} days (${formatDate(ymd)})`);
     const updatedCustomer = { 
       ...formData, 
@@ -650,6 +774,35 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
     setManualFollowUpDate(ymd);
     setFormData(updatedCustomer);
     onUpdate(updatedCustomer);
+  };
+
+  const handleManualFollowUpDateChange = (ymd: string) => {
+    setManualFollowUpDate(ymd);
+    if (isEditing) {
+      if (!ymd) {
+        setFormData(prev => ({
+          ...prev,
+          followUpDate: undefined,
+          promisedPaymentDate: undefined,
+          followUpDuration: undefined,
+          followUpSetAt: undefined
+        }));
+        return;
+      }
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+      if (match) {
+        const targetDate = new Date(parseInt(match[1], 10), parseInt(match[2], 10) - 1, parseInt(match[3], 10), 12, 0, 0, 0);
+        if (!isNaN(targetDate.getTime())) {
+          setFormData(prev => ({
+            ...prev,
+            followUpDate: ymd,
+            promisedPaymentDate: targetDate.toISOString(),
+            followUpDuration: undefined,
+            followUpSetAt: undefined
+          }));
+        }
+      }
+    }
   };
 
   const handleManualFollowUpDateSave = () => {
@@ -679,6 +832,17 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
   };
 
   const handleClearFollowUpDate = () => {
+    setManualFollowUpDate('');
+    if (isEditing) {
+      setFormData(prev => ({
+        ...prev,
+        followUpDate: undefined,
+        promisedPaymentDate: undefined,
+        followUpDuration: undefined,
+        followUpSetAt: undefined
+      }));
+      return;
+    }
     const updatedLogs = addActivityLog('UPDATE', 'Cleared follow-up date');
     const updatedCustomer: Customer = {
       ...formData,
@@ -688,7 +852,6 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
       followUpSetAt: undefined,
       activityLogs: updatedLogs
     };
-    setManualFollowUpDate('');
     setFormData(updatedCustomer);
     onUpdate(updatedCustomer);
   };
@@ -1182,15 +1345,15 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
 
       {/* Header */}
       <div className="sticky top-0 z-10 bg-white border-b shadow-sm px-4 py-3 flex items-center justify-between">
-        <button onClick={onBack} className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-full">
+        <button onClick={onBack} className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-full min-w-[44px] min-h-[44px] flex items-center justify-center">
           <ArrowLeft size={24} />
         </button>
         <h1 className="text-lg font-bold text-gray-800 truncate max-w-[200px]">
-          {isEditing ? t.editCustomer : t.customerProfile}
+          {isNewCustomer ? 'Add New Customer' : isEditing ? t.editCustomer : t.customerProfile}
         </h1>
         <button 
           onClick={() => isEditing ? handleSave() : setIsEditing(true)}
-          className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${
+          className={`px-4 py-2 min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap ${
             isEditing 
               ? 'bg-brand-600 text-white hover:bg-brand-700' 
               : 'text-brand-600 hover:bg-brand-50'
@@ -1201,11 +1364,20 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
       </div>
 
       <div className="p-4 space-y-6">
+        {formError && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
+            <span>{formError}</span>
+            <button onClick={() => setFormError(null)} className="text-rose-500 hover:text-rose-700 p-1">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {/* Profile Image */}
         <div className="flex flex-col items-center relative">
           <div className="relative w-32 h-32 mb-4 group">
             {formData.imageUrl ? (
-              <img src={formData.imageUrl} alt={formData.name} className="w-full h-full object-cover rounded-full border-4 border-gray-100 shadow-lg" />
+              <img src={formData.imageUrl} alt={formData.name || 'Customer'} className="w-full h-full object-cover rounded-full border-4 border-gray-100 shadow-lg" />
             ) : (
               <div className="w-full h-full rounded-full bg-brand-100 flex items-center justify-center text-brand-600 border-4 border-white shadow-lg text-3xl font-extrabold">
                 {formData.sNo ? `#${formData.sNo}` : <User size={48} />}
@@ -1214,15 +1386,16 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
             
             {isEditing && (
               <>
-                <label className="absolute bottom-0 right-0 bg-brand-600 text-white p-2 rounded-full shadow-lg cursor-pointer hover:bg-brand-700 transition-colors z-10">
+                <label className="absolute bottom-0 right-0 bg-brand-600 text-white p-2.5 rounded-full shadow-lg cursor-pointer hover:bg-brand-700 transition-colors z-10">
                   <Camera size={20} />
                   <input type="file" className="hidden" accept="image/*" onChange={handleImageUpload} />
                 </label>
                 
                 {formData.imageUrl && (
                   <button 
+                    type="button"
                     onClick={handleRemoveImage}
-                    className="absolute bottom-0 left-0 bg-red-500 text-white p-2 rounded-full shadow-lg hover:bg-red-600 transition-colors z-10"
+                    className="absolute bottom-0 left-0 bg-red-500 text-white p-2.5 rounded-full shadow-lg hover:bg-red-600 transition-colors z-10"
                     title="Remove Photo"
                   >
                     <X size={20} />
@@ -1246,53 +1419,88 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
           )}
           
           {isEditing ? (
-            <div className="w-full space-y-2">
-              <input 
-                type="text" 
-                name="name" 
-                value={formData.name} 
-                onChange={handleChange}
-                className="text-2xl font-bold text-center border-b-2 border-brand-200 focus:border-brand-600 focus:outline-none w-full"
-                placeholder={t.customerName}
-              />
-              <div className="flex items-center justify-center gap-2">
-                <span className="text-gray-400 text-sm">S.No:</span>
-                <input 
-                  type="text" 
-                  name="sNo" 
-                  value={formData.sNo || ''} 
-                  onChange={handleChange}
-                  className="text-sm border-b border-gray-300 w-20 text-center focus:outline-none"
-                  placeholder="#"
-                />
+            <div className="w-full space-y-3">
+              {/* Customer Name Input + Live Voice Auto-Typing Mic */}
+              <div>
+                <div className="flex items-center gap-2">
+                  <input 
+                    type="text" 
+                    name="name" 
+                    value={formData.name} 
+                    onChange={(e) => {
+                      handleChange(e);
+                      if (formError) setFormError(null);
+                    }}
+                    className="flex-1 text-xl font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 focus:border-brand-600 focus:bg-white focus:ring-2 focus:ring-brand-100 focus:outline-none transition-all"
+                    placeholder={t.customerName}
+                    autoFocus={isNewCustomer}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleToggleNameMic}
+                    className={`w-12 h-12 min-w-[48px] min-h-[48px] rounded-xl flex items-center justify-center transition-all shrink-0 border shadow-sm ${
+                      isNameListening
+                        ? 'bg-rose-600 text-white border-rose-600 ring-4 ring-rose-100'
+                        : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
+                    }`}
+                    title={isNameListening ? 'Stop voice typing' : 'Speak customer name to auto-type'}
+                    aria-label={isNameListening ? 'Stop voice typing' : 'Speak customer name to auto-type'}
+                  >
+                    {isNameListening ? <MicOff size={20} /> : <Mic size={20} />}
+                  </button>
+                </div>
+                {isNameListening && (
+                  <p className="mt-1.5 text-xs font-semibold text-rose-600 flex items-center gap-1.5">
+                    <Mic size={13} /> Listening... speak customer name to auto-type
+                  </p>
+                )}
+                {nameVoiceError && (
+                  <p className="mt-1.5 text-xs font-medium text-rose-600">{nameVoiceError}</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex flex-col">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">S.No</span>
+                  <input 
+                    type="text" 
+                    name="sNo" 
+                    value={formData.sNo || ''} 
+                    onChange={handleChange}
+                    className="text-sm font-bold text-slate-800 bg-transparent focus:outline-none tabular-nums"
+                    placeholder="#"
+                  />
+                </div>
+                <div className="col-span-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex flex-col">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Phone Number</span>
+                  <input 
+                    name="phone" 
+                    type="tel"
+                    value={formData.phone} 
+                    onChange={handleChange} 
+                    className="text-sm font-bold text-slate-800 bg-transparent focus:outline-none tabular-nums" 
+                    placeholder="Phone (comma separated)"
+                  />
+                </div>
               </div>
             </div>
           ) : (
             <div className="text-center">
               <h2 className="text-2xl font-bold text-gray-900">{formData.name}</h2>
               {formData.sNo && (
-                <span className="inline-block mt-1 px-2 py-0.5 bg-gray-100 text-gray-500 text-xs rounded-full">
+                <span className="inline-block mt-1 px-2 py-0.5 bg-gray-100 text-gray-500 text-xs rounded-full tabular-nums">
                   #{formData.sNo}
                 </span>
               )}
+              <div className="text-gray-500 text-sm mt-1 flex flex-col items-center">
+                 {phoneNumbers.length > 0 ? (
+                   phoneNumbers.map((num, i) => <span key={i}>{num}{i < phoneNumbers.length - 1 ? ',' : ''}</span>)
+                 ) : (
+                   <span>{formData.phone}</span>
+                 )}
+              </div>
             </div>
           )}
-          <div className="text-gray-500 text-sm mt-1 flex flex-col items-center">
-             {phoneNumbers.length > 0 ? (
-               phoneNumbers.map((num, i) => <span key={i}>{num}{i < phoneNumbers.length - 1 ? ',' : ''}</span>)
-             ) : (
-               <span>{formData.phone}</span>
-             )}
-             {isEditing && (
-               <input 
-                 name="phone" 
-                 value={formData.phone} 
-                 onChange={handleChange} 
-                 className="mt-2 border-b border-gray-300 text-center focus:outline-none text-gray-800" 
-                 placeholder="Phone numbers (comma separated)"
-               />
-             )}
-          </div>
         </div>
 
         {/* Quick Actions (Call/Pay) */}
@@ -1313,20 +1521,20 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
           </div>
         )}
 
-        {/* Due Date Passed Alert Banner */}
+        {/* Last Date Alert Banner */}
         {isDeadlinePassed(formData) && (() => {
            const dueInfo = getDueDateInfo(formData);
            return (
-             <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center gap-3 text-rose-800 shadow-sm animate-pulse">
+             <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center gap-3 text-rose-800 shadow-sm">
                 <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center text-rose-600 shrink-0 font-bold">
                    <CalendarClock size={20} />
                 </div>
                 <div>
-                   <p className="text-xs font-bold uppercase tracking-wider text-rose-700">Due Date Passed</p>
+                   <p className="text-xs font-bold text-rose-700">Last Date Reached</p>
                    <p className="text-xs text-rose-600 font-medium">
                      {dueInfo
-                       ? `Last due date: ${dueInfo.formattedWithDay}. Balance is overdue.`
-                       : 'The follow-up due date for this customer has been reached. Balance is overdue.'}
+                       ? `Last Date: ${dueInfo.formattedWithDay}. Balance is overdue.`
+                       : 'The Last Date for this customer has been reached. Balance is overdue.'}
                    </p>
                 </div>
              </div>
@@ -1355,12 +1563,27 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
           })()}
 
           <div className="space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-200 pb-2">
-              <span className="text-gray-600">{t.itemTaken}</span>
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2 gap-3">
+              <span className="text-gray-600 shrink-0">{t.itemTaken}</span>
               {isEditing ? (
-                <input name="itemTaken" value={formData.itemTaken} onChange={handleChange} className="text-right bg-white border rounded p-1" />
+                <input name="itemTaken" value={formData.itemTaken} onChange={handleChange} placeholder="Item / Product" className="text-right bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm font-medium w-44 focus:border-brand-500 focus:outline-none" />
               ) : (
-                <span className="font-semibold text-gray-900">{formData.itemTaken}</span>
+                <span className="font-semibold text-gray-900 text-right">{formData.itemTaken || '-'}</span>
+              )}
+            </div>
+
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2 gap-3">
+              <span className="text-gray-600 shrink-0">Total Amount</span>
+              {isEditing ? (
+                <input 
+                  name="totalAmount" 
+                  type="number" 
+                  value={formData.totalAmount} 
+                  onChange={handleChange} 
+                  className="text-right bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm font-bold text-gray-900 w-32 tabular-nums focus:border-brand-500 focus:outline-none" 
+                />
+              ) : (
+                <span className="font-semibold text-gray-900 tabular-nums">{settings.currencySymbol}{formatMoney(formData.totalAmount || 0)}</span>
               )}
             </div>
             
@@ -1376,15 +1599,16 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
                        type="number" 
                        value={formData.balance} 
                        onChange={handleChange} 
-                       className="text-right bg-white border rounded p-1 text-red-600 font-bold w-28" 
+                       className="text-right bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-red-600 font-bold w-28 tabular-nums focus:border-brand-500 focus:outline-none" 
                      />
                    </div>
                    
                    {/* Voice Button */}
                    <button 
+                     type="button"
                      onClick={isRecording ? handleStopRecordingManual : handleVoiceStart}
-                     className={`p-2 rounded-full transition-all ${
-                       isRecording ? 'bg-red-500 text-white animate-pulse' : 'bg-brand-100 text-brand-600 hover:bg-brand-200'
+                     className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-all ${
+                       isRecording ? 'bg-red-500 text-white' : 'bg-brand-100 text-brand-600 hover:bg-brand-200'
                      }`}
                      title="Tap to Speak Balance"
                    >
@@ -1392,7 +1616,7 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
                    </button>
                 </div>
               ) : (
-                 <span className="font-bold text-red-600 text-xl shrink-0">{settings.currencySymbol}{formatMoney(formData.balance)}</span>
+                 <span className="font-bold text-red-600 text-xl shrink-0 tabular-nums">{settings.currencySymbol}{formatMoney(formData.balance)}</span>
               )}
             </div>
             
@@ -1420,15 +1644,24 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
                     name="address" 
                     value={formData.address} 
                     onChange={handleChange} 
-                    className="w-full bg-white border rounded p-1.5 text-right text-sm focus:outline-none" 
+                    placeholder="Customer address"
+                    className="w-full bg-white border border-slate-200 rounded-lg p-2 text-right text-sm focus:border-brand-500 focus:outline-none" 
                     rows={2} 
                   />
-                  <button 
-                    onClick={handleGetLocation} 
-                    className="text-xs bg-brand-100 text-brand-700 px-3 py-1 rounded-full flex items-center gap-1 font-medium hover:bg-brand-200"
-                  >
-                    <MapPin size={12} /> {t.setLocation}
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap justify-end">
+                    {formData.location && (
+                      <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
+                        GPS: {formData.location.lat.toFixed(4)}, {formData.location.lng.toFixed(4)}
+                      </span>
+                    )}
+                    <button 
+                      type="button"
+                      onClick={handleGetLocation} 
+                      className="text-xs bg-brand-100 text-brand-700 px-3 py-1.5 rounded-full flex items-center gap-1 font-medium hover:bg-brand-200 whitespace-nowrap"
+                    >
+                      <MapPin size={12} /> {t.setLocation}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <span className="font-semibold text-gray-900 text-right max-w-[65%] leading-snug break-words">
@@ -1445,19 +1678,96 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
               </span>
               {isEditing ? (
                 <input 
+                  type={!formData.date || /^\d{4}-\d{2}-\d{2}$/.test(formData.date) ? 'date' : 'text'}
                   name="date" 
                   value={formData.date} 
                   onChange={handleChange} 
-                  className="text-right bg-white border rounded p-1 text-sm font-semibold text-gray-900 w-32 focus:outline-none" 
+                  className="text-right bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-gray-900 w-40 tabular-nums focus:border-brand-500 focus:outline-none" 
                   placeholder="DD-MM-YYYY" 
                 />
               ) : (
-                <span className="font-semibold text-gray-900 text-right">
+                <span className="font-semibold text-gray-900 text-right tabular-nums">
                   {formatDate(formData.date) || '-'}
                 </span>
               )}
             </div>
           </div>
+        </div>
+
+        {/* Follow-up Duration / Last Date (Available in both Edit/Add & View modes) */}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-gray-700 flex items-center gap-2">
+              <CalendarClock size={18} className="text-brand-600"/> Follow-up Duration / Last Date
+            </h3>
+            {(formData.followUpDate || formData.promisedPaymentDate || formData.followUpDuration || manualFollowUpDate) && (
+              <button
+                type="button"
+                onClick={handleClearFollowUpDate}
+                className="text-[11px] font-semibold text-gray-400 hover:text-red-500 flex items-center gap-1 transition-colors"
+                title="Clear follow-up date"
+              >
+                <X size={13} /> Clear
+              </button>
+            )}
+          </div>
+
+          {/* Manual Date Input */}
+          <div className="flex items-center gap-2 mb-3">
+            <div className="relative flex-1">
+              <input
+                type="date"
+                value={manualFollowUpDate}
+                onChange={(e) => handleManualFollowUpDateChange(e.target.value)}
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-gray-800 tabular-nums focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-100 outline-none transition-all"
+              />
+            </div>
+            {!isEditing && (
+              <button
+                type="button"
+                onClick={handleManualFollowUpDateSave}
+                disabled={!manualFollowUpDate || manualFollowUpDate === getInitialFollowUpDate(formData)}
+                className="px-4 py-2.5 min-h-[44px] bg-brand-600 text-white rounded-xl font-bold text-sm shadow-sm hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95 whitespace-nowrap flex items-center gap-1.5"
+              >
+                <CheckCircle size={15} /> Set Date
+              </button>
+            )}
+          </div>
+
+          {/* Quick Duration Presets */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <span className="text-[11px] font-semibold text-gray-400 shrink-0 mr-1">Quick:</span>
+            {[1, 2, 5, 7, 30].map(days => (
+              <button
+                key={days}
+                type="button"
+                onClick={() => handleDurationSelect(days)}
+                className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all border whitespace-nowrap ${
+                  formData.followUpDuration === days
+                    ? 'bg-brand-600 text-white border-brand-600'
+                    : 'bg-brand-50 text-brand-700 border-brand-100 hover:bg-brand-100'
+                }`}
+              >
+                +{days} {days === 1 ? 'Day' : 'Days'}
+              </button>
+            ))}
+          </div>
+
+          {(formData.followUpDate || formData.promisedPaymentDate || formData.followUpDuration) && (() => {
+            const dueInfo = getDueDateInfo(formData);
+            return (
+              <p className={`text-[11px] font-medium mt-2.5 px-2.5 py-1.5 rounded-lg border inline-flex items-center gap-1.5 tabular-nums ${
+                isDeadlinePassed(formData)
+                  ? 'text-rose-700 bg-rose-50 border-rose-200'
+                  : 'text-brand-700 bg-brand-50/70 border-brand-100'
+              }`}>
+                <Calendar size={12} />
+                {dueInfo
+                  ? `Last Date: ${dueInfo.formattedWithDay}`
+                  : `Selected: ${formData.followUpDuration} days follow-up`}
+              </p>
+            );
+          })()}
         </div>
 
         {/* 
@@ -1468,80 +1778,6 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
         */}
         {!isEditing ? (
           <div className="space-y-6">
-            
-            {/* Follow-up Duration (Manual Date Entry) */}
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-bold text-gray-700 flex items-center gap-2">
-                  <CalendarClock size={18} className="text-brand-600"/> Follow-up Duration
-                </h3>
-                {(formData.followUpDate || formData.promisedPaymentDate || formData.followUpDuration) && (
-                  <button
-                    type="button"
-                    onClick={handleClearFollowUpDate}
-                    className="text-[11px] font-semibold text-gray-400 hover:text-red-500 flex items-center gap-1 transition-colors"
-                    title="Clear follow-up date"
-                  >
-                    <X size={13} /> Clear
-                  </button>
-                )}
-              </div>
-
-              {/* Manual Date Input */}
-              <div className="flex items-center gap-2 mb-3">
-                <div className="relative flex-1">
-                  <input
-                    type="date"
-                    value={manualFollowUpDate}
-                    onChange={(e) => setManualFollowUpDate(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-gray-800 focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-100 outline-none transition-all"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handleManualFollowUpDateSave}
-                  disabled={!manualFollowUpDate || manualFollowUpDate === getInitialFollowUpDate(formData)}
-                  className="px-4 py-2.5 bg-brand-600 text-white rounded-xl font-bold text-sm shadow-sm hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95 whitespace-nowrap flex items-center gap-1.5"
-                >
-                  <CheckCircle size={15} /> Set Date
-                </button>
-              </div>
-
-              {/* Quick Duration Presets */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                <span className="text-[11px] font-semibold text-gray-400 shrink-0 mr-1">Quick:</span>
-                {[1, 2, 5, 7, 30].map(days => (
-                  <button
-                    key={days}
-                    type="button"
-                    onClick={() => handleDurationSelect(days)}
-                    className={`px-3 py-1 rounded-lg font-bold text-xs transition-all border whitespace-nowrap ${
-                      formData.followUpDuration === days
-                        ? 'bg-brand-600 text-white border-brand-600'
-                        : 'bg-brand-50 text-brand-700 border-brand-100 hover:bg-brand-100'
-                    }`}
-                  >
-                    +{days} {days === 1 ? 'Day' : 'Days'}
-                  </button>
-                ))}
-              </div>
-
-              {(formData.followUpDate || formData.promisedPaymentDate || formData.followUpDuration) && (() => {
-                const dueInfo = getDueDateInfo(formData);
-                return (
-                  <p className={`text-[11px] font-medium mt-2.5 px-2.5 py-1.5 rounded-lg border inline-flex items-center gap-1.5 ${
-                    isDeadlinePassed(formData)
-                      ? 'text-rose-700 bg-rose-50 border-rose-200'
-                      : 'text-brand-700 bg-brand-50/70 border-brand-100'
-                  }`}>
-                    <Calendar size={12} />
-                    {dueInfo
-                      ? `Due Date: ${dueInfo.formattedWithDay}`
-                      : `Selected: ${formData.followUpDuration} days follow-up`}
-                  </p>
-                );
-              })()}
-            </div>
 
             {/* 1. Audit Timeline Section */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
@@ -1767,26 +2003,43 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
 
           </div>
         ) : (
-           /* Notes Only Visible In Edit Mode */
+           /* Notes & Save Action Visible In Edit / Add Mode */
            <div className="space-y-4">
-             <div className="flex items-start gap-3">
-               <MessageSquare className="text-gray-400 mt-1" size={20} />
+             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-start gap-3">
+               <MessageSquare className="text-gray-400 mt-1 shrink-0" size={20} />
                <div className="flex-1">
-                 <label className="text-xs font-bold text-gray-500">{t.notes}</label>
-                 <textarea name="notes" value={formData.notes || ''} onChange={handleChange} className="w-full border p-2 rounded focus:outline-none" rows={3} />
+                 <label className="text-xs font-bold text-gray-500 block mb-1.5">{t.notes}</label>
+                 <textarea
+                   name="notes"
+                   value={formData.notes || ''}
+                   onChange={handleChange}
+                   placeholder="Notes, remarks, or payment instructions..."
+                   className="w-full bg-white border border-slate-200 p-2.5 rounded-xl text-sm focus:border-brand-500 focus:outline-none"
+                   rows={3}
+                 />
                </div>
              </div>
+
+             <button
+               type="button"
+               onClick={handleSave}
+               className="w-full min-h-[48px] bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white py-3.5 rounded-xl font-bold text-base shadow-lg shadow-brand-100 flex items-center justify-center gap-2 transition-all"
+             >
+               <Save size={18} />
+               {isNewCustomer ? 'Save Customer Profile' : 'Save Changes'}
+             </button>
            </div>
         )}
 
-        {isEditing && (
+        {isEditing && !isNewCustomer && (
           <button 
+            type="button"
             onClick={() => {
               if (confirm(t.confirmDelete)) {
                 onDelete(customer.id);
               }
             }}
-            className="w-full mt-8 border border-red-200 text-red-600 py-3 rounded-xl font-bold hover:bg-red-50"
+            className="w-full mt-4 border border-red-200 text-red-600 py-3 rounded-xl font-bold hover:bg-red-50 min-h-[44px]"
           >
             <span className="flex items-center justify-center gap-2"><Trash2 size={18} /> {t.deleteCustomer}</span>
           </button>

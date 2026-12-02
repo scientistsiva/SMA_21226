@@ -8,6 +8,8 @@ import { LoginScreen } from './components/LoginScreen';
 import { WorkHistory } from './components/WorkHistory';
 import { SmartStatistics, StatsTab } from './components/SmartStatistics';
 import { PaymentUpdatesModal } from './components/PaymentUpdatesModal';
+import { LastDateView } from './components/LastDateView';
+import { CustomerYearDocumentsView } from './components/CustomerYearDocumentsView';
 import { Customer, ViewState, Language, SheetMetadata, AppSettings, User } from './types';
 import { 
   getSheetList, 
@@ -281,7 +283,9 @@ const App: React.FC = () => {
     setCustomers(newCustomers);
     saveSheetData(activeSheetId, newCustomers);
     setSheets(prev => prev.map(s => s.id === activeSheetId ? {...s, customerCount: newCustomers.length, updatedAt: new Date().toISOString()} : s));
-    setSelectedCustomer(toSave);
+    if (!selectedCustomer?.id || selectedCustomer.id === toSave.id) {
+      setSelectedCustomer(toSave);
+    }
   };
 
   const handleDeleteCustomer = (id: string) => {
@@ -311,14 +315,17 @@ const App: React.FC = () => {
   };
 
   const handleAddNew = () => {
+    const now = new Date();
+    const localYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const newC: Customer = {
       id: '',
+      sNo: String(customers.length + 1),
       name: '',
       phone: '',
       itemTaken: '',
       totalAmount: 0,
       balance: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: localYmd,
       address: '',
     };
     setSelectedCustomer(newC);
@@ -356,6 +363,7 @@ const App: React.FC = () => {
           onSelectSheet={handleSelectSheet}
           onDeleteSheet={handleDeleteSheet}
           onSelectCustomer={handleCustomerSelect}
+          onUpdateCustomer={handleUpdateCustomer}
           onImportClick={() => navigateTo('IMPORT')}
           onAddNew={handleAddNew}
           onOpenPaymentUpdates={() => setIsPaymentUpdatesOpen(true)}
@@ -364,6 +372,8 @@ const App: React.FC = () => {
           onOpenHistory={() => navigateTo('HISTORY')}
           onOpenAnalytics={() => { setAnalyticsTab('CALLS'); navigateTo('ANALYTICS'); }}
           onOpenTeamPerformance={() => { setAnalyticsTab('TEAM'); navigateTo('ANALYTICS'); }}
+          onOpenLastDate={() => navigateTo('LAST_DATE')}
+          onOpenYearDocuments={() => navigateTo('YEAR_DOCS')}
           onLogout={handleLogout}
           user={user}
           isTranslating={isTranslating}
@@ -391,6 +401,36 @@ const App: React.FC = () => {
           settings={settings}
           t={t}
           initialTab={analyticsTab}
+        />
+      )}
+
+      {view === 'LAST_DATE' && user && (
+        <LastDateView
+          customers={customers}
+          onBack={() => navigateBack()}
+          onSelectCustomer={handleCustomerSelect}
+          onUpdateCustomer={handleUpdateCustomer}
+          settings={settings}
+          user={user}
+        />
+      )}
+
+      {view === 'YEAR_DOCS' && user && (
+        <CustomerYearDocumentsView
+          onBack={() => navigateBack()}
+          onSelectCustomer={(customer, sheetId) => {
+            if (sheetId && sheetId !== activeSheetId) {
+              handleSelectSheet(sheetId);
+            }
+            handleCustomerSelect(customer);
+          }}
+          onOpenSheet={(sheetId) => {
+            handleSelectSheet(sheetId);
+            navigateBack();
+          }}
+          activeSheetId={activeSheetId}
+          settings={settings}
+          language={language}
         />
       )}
 

@@ -4,13 +4,20 @@ import {
   TrendingUp, FileSpreadsheet, Menu, X, FileText, Trash2, Settings,
   Sparkles, Languages, FolderOpen, ChevronDown, ChevronUp, LogOut, User as UserIcon, History,
   CheckCircle, XCircle, PhoneMissed, CalendarClock, BellRing, Globe, PieChart, Cloud, UploadCloud, Phone, RefreshCw, Calendar, Wallet,
-  Zap, ArrowRight, Users2, Camera, Edit3
+  Zap, ArrowRight, Users2, Camera, Edit3, UserPlus, CalendarRange
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell 
 } from 'recharts';
 import { Customer, Language, SheetMetadata, AppSettings, User } from '../types';
-import { exportToCSV, exportCallReport, generateBackup, calculateGlobalStats, isDeadlinePassed, getDueDateInfo } from '../services/storageService';
+import {
+  exportToCSV,
+  exportCallReport,
+  generateBackup,
+  calculateGlobalStats,
+  isDeadlinePassed,
+  getDueDateInfo
+} from '../services/storageService';
 import { getSyncQueue, performSmartSync, clearSyncQueue } from '../services/syncService';
 import { TranslationKeys } from '../constants/translations';
 import { UserProfileModal } from './UserProfileModal';
@@ -22,6 +29,7 @@ interface DashboardProps {
   onSelectSheet: (id: string) => void;
   onDeleteSheet: (id: string) => void;
   onSelectCustomer: (customer: Customer) => void;
+  onUpdateCustomer?: (updatedCustomer: Customer) => void;
   onImportClick: () => void;
   onAddNew: () => void;
   onOpenPaymentUpdates: () => void;
@@ -30,6 +38,8 @@ interface DashboardProps {
   onOpenHistory: () => void;
   onOpenAnalytics: () => void;
   onOpenTeamPerformance: () => void; // New prop for Team/Working stats
+  onOpenLastDate: () => void;
+  onOpenYearDocuments: () => void;
   onLogout: () => void;
   user: User | null;
   isTranslating: boolean;
@@ -70,7 +80,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   activeSheetId,
   onSelectSheet,
   onDeleteSheet,
-  onSelectCustomer, 
+  onSelectCustomer,
+  onUpdateCustomer,
   onImportClick,
   onAddNew,
   onOpenPaymentUpdates,
@@ -79,6 +90,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenHistory,
   onOpenAnalytics,
   onOpenTeamPerformance,
+  onOpenLastDate,
+  onOpenYearDocuments,
   onLogout,
   user,
   isTranslating,
@@ -90,7 +103,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onUserUpdated
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [filter, setFilter] = useState<'ALL' | 'DEBT' | 'CONNECTED' | 'FAILED' | 'DEADLINE' | 'FOLLOW_UP'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'DEBT' | 'CONNECTED' | 'FAILED' | 'FOLLOW_UP'>('ALL');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showTop10, setShowTop10] = useState(false);
   
@@ -221,8 +234,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
           new Date(l.timestamp).toDateString() === today
         );
         matchesFilter = (hasFailed && !hasConnected) || false;
-      } else if (filter === 'DEADLINE') {
-        matchesFilter = isDeadlinePassed(c);
       } else if (filter === 'FOLLOW_UP') {
         const targetFollowUpStr = c.followUpDate || c.promisedPaymentDate;
         if (targetFollowUpStr && c.balance > 0) {
@@ -265,10 +276,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const getTodayCallStatus = (c: Customer) => {
     const today = new Date().toDateString();
-    const todayLog = c.activityLogs?.find(l => 
+    const todayCalls = (c.activityLogs || []).filter(l =>
       l.type === 'CALL' && new Date(l.timestamp).toDateString() === today
     );
-    return todayLog;
+    if (todayCalls.length === 0) return undefined;
+    return todayCalls.sort(
+      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    )[0];
   };
 
   const handleFullBackup = () => {
@@ -621,7 +635,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Modern Tech Grid Icons (Quick Actions) */}
         {activeSheet && (
-          <div className="grid grid-cols-4 gap-2 mb-6 animate-slide-up">
+          <div className="grid grid-cols-4 gap-x-2 gap-y-4 mb-6 animate-slide-up">
             {/* Saved Accounts */}
             <button 
               onClick={onOpenSheetManager}
@@ -664,6 +678,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
                  <Wallet size={24} />
               </div>
               <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Payment<br/>Updates</span>
+            </button>
+
+            {/* New Row: Last Date Option directly below Saved Accounts */}
+            <button 
+              onClick={onOpenLastDate}
+              className="flex flex-col items-center gap-2 group"
+            >
+              <div className="relative w-14 h-14 rounded-2xl bg-white border border-rose-100 shadow-sm flex items-center justify-center text-rose-600 group-active:scale-95 transition-all shadow-rose-100/50 hover:shadow-rose-200">
+                 <CalendarClock size={24} />
+                 {counts.deadline > 0 && (
+                   <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white tabular-nums">
+                     {counts.deadline}
+                   </span>
+                 )}
+              </div>
+              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Last<br/>Date</span>
+            </button>
+
+            {/* Add New Customer Profile directly after Last Date */}
+            <button
+              onClick={onAddNew}
+              className="flex flex-col items-center gap-2 group"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-white border border-sky-100 shadow-sm flex items-center justify-center text-sky-600 group-active:scale-95 transition-all shadow-sky-100/50 hover:shadow-sky-200">
+                <UserPlus size={24} />
+              </div>
+              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Add New<br/>Customer</span>
+            </button>
+
+            {/* Customer Year Documents directly after Add New Customer in Row 2 */}
+            <button
+              onClick={onOpenYearDocuments}
+              className="flex flex-col items-center gap-2 group"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-white border border-violet-100 shadow-sm flex items-center justify-center text-violet-600 group-active:scale-95 transition-all shadow-violet-100/50 hover:shadow-violet-200">
+                <CalendarRange size={24} />
+              </div>
+              <span className="text-[10px] font-bold text-gray-600 text-center leading-tight">Customer<br/>Year Docs</span>
             </button>
           </div>
         )}
@@ -782,22 +834,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </span>
             </button>
 
-            {/* Due Date Passed Button: Displayed right after Connected and Failed */}
-            <button 
-              onClick={() => setFilter('DEADLINE')}
-              className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-all flex items-center gap-1 border shadow-sm ${
-                filter === 'DEADLINE' 
-                  ? 'bg-rose-600 text-white border-rose-600 shadow-rose-200' 
-                  : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-              } ${counts.deadline > 0 && filter !== 'DEADLINE' ? 'animate-pulse ring-1 ring-rose-300' : ''}`}
-            >
-              <CalendarClock size={14} className={filter === 'DEADLINE' ? 'text-white' : 'text-rose-600'} /> 
-              {t.filterDeadline || 'Due Date Passed'} 
-              <span className={`ml-1 text-xs px-1.5 py-0.5 rounded-full ${filter === 'DEADLINE' ? 'bg-white/20' : 'bg-rose-200/50'}`}>
-                {counts.deadline}
-              </span>
-            </button>
-
             {/* Smart Follow-up Button: Golden Styling */}
             <button 
               onClick={() => setFilter('FOLLOW_UP')}
@@ -843,14 +879,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => onSelectCustomer(customer)}
                   className={`bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex justify-between items-center cursor-pointer transition-all active:scale-[0.98] ${
                     isPriority ? 'ring-1 ring-amber-100 border-amber-100' : ''
-                  } ${deadlinePassed && filter === 'DEADLINE' ? 'ring-1 ring-rose-200 bg-rose-50/20' : ''}`}
+                  }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center font-bold text-sm shrink-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-10 h-10 rounded-full bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center font-bold text-sm shrink-0 tabular-nums">
                       {customer.sNo || index + 1}
                     </div>
-                    <div>
-                      <h3 className="font-bold text-gray-900 leading-tight">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-bold text-gray-900 leading-tight truncate">
                         {customer.name}
                         {customer.sNo && <span className="ml-1 text-[10px] text-gray-400 font-normal">#{customer.sNo}</span>}
                       </h3>
@@ -866,24 +902,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                {todayStatus.callOutcome === 'CONNECTED' ? 'Called' : todayStatus.callOutcome}
                             </span>
                          )}
-                         {/* Due Date Passed Pill */}
-                         {deadlinePassed && (
-                            <span className="text-[9px] bg-rose-100 text-rose-800 border border-rose-200 px-1.5 py-0.5 rounded-full font-bold flex items-center gap-1">
-                               <CalendarClock size={10} className="text-rose-600 shrink-0" />
-                               <span>Due Date Passed{dueInfo ? ` • ${dueInfo.formattedWithDay}` : ''}</span>
-                            </span>
-                         )}
-                         {/* Upcoming Due Date Pill */}
-                         {!deadlinePassed && dueInfo && customer.balance > 0 && (
-                            <span className="text-[9px] bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded-full font-semibold flex items-center gap-1">
-                               <CalendarClock size={10} className="text-amber-600 shrink-0" />
-                               <span>Due: {dueInfo.formattedWithDay}</span>
+                         {/* Last Date Text */}
+                         {dueInfo && customer.balance > 0 && (
+                            <span className={`text-[11px] font-medium flex items-center gap-1 ${
+                              deadlinePassed ? 'text-rose-700 font-semibold' : 'text-amber-700'
+                            }`}>
+                               <CalendarClock size={11} className="shrink-0" />
+                               <span>Last Date: {dueInfo.formattedWithDay}</span>
                             </span>
                          )}
                       </div>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0 ml-2 tabular-nums">
                     <p className={`font-bold ${customer.balance > 0 ? 'text-red-500' : 'text-green-500'}`}>
                       {settings.currencySymbol}{(customer.balance * settings.conversionRate).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
                     </p>

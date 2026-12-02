@@ -129,7 +129,7 @@ export const TRANSLATIONS = {
     // Dashboard Filters
     filterConnected: "Connected",
     filterFailed: "Failed",
-    filterDeadline: "Due Date Passed",
+    filterDeadline: "Last Date",
     filterFollowUp: "Smart Follow-up",
     lastCall: "Last Call",
     promisedToday: "Promised Today",
@@ -300,7 +300,7 @@ export const TRANSLATIONS = {
     // Dashboard Filters
     filterConnected: "பேசப்பட்டவை",
     filterFailed: "தவறியவை",
-    filterDeadline: "நிலுவை தேதி முடிந்தது",
+    filterDeadline: "கடைசி தேதி",
     filterFollowUp: "இன்றைய வசூல் (AI)",
     lastCall: "கடைசி அழைப்பு",
     promisedToday: "இன்று தருவதாக கூறினார்",

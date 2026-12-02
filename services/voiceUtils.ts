@@ -130,3 +130,58 @@ export const listenForBalance = (language: Language, onResult: (text: string) =>
   recognition.start();
   return recognition;
 };
+
+// 4. Live Speech-to-Text for Auto-Typing Fields (with interim results)
+export const listenForSpeechText = (
+  language: Language,
+  onResult: (transcript: string, isFinal: boolean) => void,
+  onEnd: () => void,
+  onError?: (err: string) => void
+) => {
+  const { webkitSpeechRecognition, SpeechRecognition } = window as unknown as IWindow;
+  const SpeechApi = SpeechRecognition || webkitSpeechRecognition;
+
+  if (!SpeechApi) {
+    if (onError) onError("Voice typing is not supported in this browser. Please use Chrome, Edge, or Safari.");
+    onEnd();
+    return null;
+  }
+
+  const recognition = new SpeechApi();
+  recognition.lang = language === 'ta' ? 'ta-IN' : 'en-IN';
+  recognition.continuous = false;
+  recognition.interimResults = true;
+
+  recognition.onresult = (event: any) => {
+    let combined = '';
+    let isFinal = false;
+    for (let i = 0; i < event.results.length; i++) {
+      combined += event.results[i][0].transcript;
+      if (event.results[i].isFinal) {
+        isFinal = true;
+      }
+    }
+    onResult(combined.trim(), isFinal);
+  };
+
+  recognition.onerror = (event: any) => {
+    console.error("Speech recognition error", event.error);
+    if (onError && event.error !== 'no-speech' && event.error !== 'aborted') {
+      onError(`Microphone error: ${event.error}`);
+    }
+    onEnd();
+  };
+
+  recognition.onend = () => {
+    onEnd();
+  };
+
+  try {
+    recognition.start();
+  } catch (e) {
+    console.error("Failed to start speech recognition", e);
+    onEnd();
+    return null;
+  }
+  return recognition;
+};

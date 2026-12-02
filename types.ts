@@ -66,6 +66,8 @@ export interface Customer {
   followUpDate?: string; // New: Manual follow-up date (YYYY-MM-DD)
   followUpDuration?: number; // New: Manual select duration (2, 5, 7, 30 days)
   followUpSetAt?: string; // ISO timestamp string when followUpDuration was set
+  lastDateStatus?: string; // Latest status summary for Last Date follow-up
+  lastDateStatusAt?: string; // ISO timestamp of latest Last Date status update
   callHistory?: CallRecord[]; // Kept for backward compatibility
   activityLogs?: ActivityLog[]; // New: Full audit trail
 }
@@ -79,7 +81,17 @@ export interface SheetMetadata {
   totalBalance?: number; // New: Tracks total balance for the sheet
 }
 
-export type ViewState = 'LOGIN' | 'DASHBOARD' | 'LIST' | 'DETAIL' | 'IMPORT' | 'SHEET_MANAGER' | 'HISTORY' | 'ANALYTICS';
+export interface YearArchiveRecord {
+  customer: Customer;
+  sheetId: string;
+  sheetName: string;
+  sheetCreatedAt: string;
+  recordDate: Date;
+  year: number;
+  monthIndex: number;
+}
+
+export type ViewState = 'LOGIN' | 'DASHBOARD' | 'LIST' | 'DETAIL' | 'IMPORT' | 'SHEET_MANAGER' | 'HISTORY' | 'ANALYTICS' | 'LAST_DATE' | 'YEAR_DOCS';
 
 export interface DashboardStats {
   totalCustomers: number;
