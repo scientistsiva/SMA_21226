@@ -1510,7 +1510,7 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
               {/* Quick Duration Presets */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 <span className="text-[11px] font-semibold text-gray-400 shrink-0 mr-1">Quick:</span>
-                {[2, 5, 7, 30].map(days => (
+                {[1, 2, 5, 7, 30].map(days => (
                   <button
                     key={days}
                     type="button"
@@ -1521,7 +1521,7 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
                         : 'bg-brand-50 text-brand-700 border-brand-100 hover:bg-brand-100'
                     }`}
                   >
-                    +{days} Days
+                    +{days} {days === 1 ? 'Day' : 'Days'}
                   </button>
                 ))}
               </div>

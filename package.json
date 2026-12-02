@@ -6,7 +6,7 @@
   "homepage": "https://<your-github-username>.github.io/<your-repo-name>",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node -e \"import('fs').then(fs=>{fs.rmSync('out',{recursive:true,force:true});fs.cpSync('dist','out',{recursive:true});})\"",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "predeploy": "npm run build",
