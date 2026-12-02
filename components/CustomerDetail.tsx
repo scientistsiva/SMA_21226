@@ -408,29 +408,37 @@ export const CustomerDetail: React.FC<CustomerDetailProps> = ({
     let logDetails = '';
 
     if (isNewCustomer) {
-      logDetails = `Created new customer profile: ${trimmedName}`;
+      logDetails = `Created new customer profile: ${trimmedName} | Item: ${formData.itemTaken.trim() || '-'} | Total: ${settings.currencySymbol}${numericTotal.toLocaleString('en-IN')} | Bal: ${settings.currencySymbol}${numericBalance.toLocaleString('en-IN')} | Phone: ${formData.phone.trim() || '-'}`;
     } else if (tempAudio) {
       // Prioritize Voice Update
       logType = 'VOICE_UPDATE';
-      logDetails = `Voice Update: "${recognitionText}" (Balance set to ${numericBalance})`;
+      logDetails = `Voice Update: "${recognitionText}" (Balance set to ${settings.currencySymbol}${numericBalance.toLocaleString('en-IN')})`;
     } else {
       // Standard Changes
       if (numericBalance !== customer.balance) {
-        changes.push(`Balance changed from ${customer.balance} to ${numericBalance}`);
+        changes.push(`Balance changed from ${settings.currencySymbol}${customer.balance} to ${settings.currencySymbol}${numericBalance}`);
       }
       if (numericTotal !== customer.totalAmount) {
-        changes.push(`Total changed from ${customer.totalAmount} to ${numericTotal}`);
+        changes.push(`Total changed from ${settings.currencySymbol}${customer.totalAmount} to ${settings.currencySymbol}${numericTotal}`);
       }
-      if (formData.phone !== customer.phone) changes.push(`Phone updated`);
-      if (formData.address !== customer.address) changes.push(`Address updated`);
+      if (formData.phone.trim() !== (customer.phone || '').trim()) changes.push(`Phone updated (${formData.phone.trim() || 'cleared'})`);
+      if (formData.address.trim() !== (customer.address || '').trim()) changes.push(`Address updated`);
       if (trimmedName !== customer.name) changes.push(`Name changed to ${trimmedName}`);
-      if (formData.itemTaken !== customer.itemTaken) changes.push(`Item updated: ${formData.itemTaken}`);
-      if (formData.notes !== customer.notes) changes.push(`Notes updated`);
+      if (formData.itemTaken.trim() !== (customer.itemTaken || '').trim()) changes.push(`Item updated: ${formData.itemTaken.trim()}`);
+      if (formData.date !== customer.date) changes.push(`Account date set to ${formatDate(formData.date)}`);
+      if ((formData.notes || '') !== (customer.notes || '')) changes.push(`Notes updated`);
+      if (formData.imageUrl !== customer.imageUrl) changes.push(`Customer photo updated`);
+      if (
+        formData.location?.lat !== customer.location?.lat ||
+        formData.location?.lng !== customer.location?.lng
+      ) {
+        changes.push(`GPS location updated`);
+      }
       if (syncedFollowUpDate !== customer.followUpDate) {
         changes.push(syncedFollowUpDate ? `Last Date set to ${formatDate(syncedFollowUpDate)}` : `Last Date cleared`);
       }
 
-      logDetails = changes.length > 0 ? changes.join(', ') : 'Updated customer details';
+      logDetails = changes.length > 0 ? changes.join(', ') : `Saved customer profile (${trimmedName})`;
     }
 
     const updatedCustomer: Customer = {

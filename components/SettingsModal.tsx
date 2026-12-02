@@ -9,6 +9,7 @@ interface SettingsModalProps {
   onClose: () => void;
   settings: AppSettings;
   onSave: (settings: AppSettings) => void;
+  onOpenCloudSpace?: () => void;
   t: TranslationKeys;
 }
 
@@ -21,7 +22,7 @@ const SUPPORTED_CURRENCIES = [
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ 
-  isOpen, onClose, settings, onSave, t 
+  isOpen, onClose, settings, onSave, onOpenCloudSpace, t 
 }) => {
   const [baseCode, setBaseCode] = useState('USD');
   const [targetCode, setTargetCode] = useState(settings.currencyCode);
@@ -173,6 +174,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                  <label htmlFor="autoSync" className="text-sm font-bold text-gray-700">Enable Smart Auto-Sync</label>
                </div>
                <p className="text-[10px] text-gray-500 ml-7">If enabled, app will remind you to sync after every 5 actions.</p>
+
+               {onOpenCloudSpace && (
+                 <button
+                   type="button"
+                   onClick={() => {
+                     onClose();
+                     onOpenCloudSpace();
+                   }}
+                   className="w-full min-h-[40px] px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                 >
+                   <Cloud size={14} /> Open Master Cloud Space (smes.olagadam@gmail.com)
+                 </button>
+               )}
             </div>
           </div>
 

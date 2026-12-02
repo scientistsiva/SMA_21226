@@ -3,7 +3,7 @@ import {
   ArrowLeft, History, Phone, Edit3, MessageSquare, Sparkles, CheckCircle, 
   Search, User, Calendar, Filter, PhoneIncoming, PhoneOff, PhoneMissed, 
   Mic, Wallet, Trash2, FolderPlus, Languages, UserMinus, UserPlus, FileText, Users2,
-  Users, UserCheck
+  Users, UserCheck, LogIn, UserCog
 } from 'lucide-react';
 import { Customer, ActivityLog } from '../types';
 import { TranslationKeys } from '../constants/translations';
@@ -22,7 +22,7 @@ interface EnrichedLog extends ActivityLog {
   targetSublabel?: string;
 }
 
-type CategoryFilter = 'ALL' | 'CALLS' | 'PAYMENTS' | 'SHEETS' | 'UPDATES';
+type CategoryFilter = 'ALL' | 'LOGINS' | 'CALLS' | 'PAYMENTS' | 'SHEETS' | 'UPDATES';
 type UserScopeFilter = 'ALL' | 'MY' | 'TEAM';
 
 export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }) => {
@@ -39,7 +39,11 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }
     const globalLogs = getGlobalActivityLogs();
     globalLogs.forEach(gLog => {
       let targetLabel = gLog.customerName || 'System Action';
-      if (gLog.sheetName) {
+      if (gLog.type === 'LOGIN') {
+        targetLabel = `User Sign-In · ${gLog.userName}`;
+      } else if (gLog.type === 'PROFILE_UPDATE') {
+        targetLabel = `Profile Updated · ${gLog.userName}`;
+      } else if (gLog.sheetName) {
         targetLabel = `Sheet: ${gLog.sheetName}`;
       }
 
@@ -104,6 +108,7 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }
       if (userScopeFilter === 'TEAM' && isMyAction(log)) return false;
 
       // Category Filter
+      if (categoryFilter === 'LOGINS' && !['LOGIN', 'PROFILE_UPDATE'].includes(log.type)) return false;
       if (categoryFilter === 'CALLS' && log.type !== 'CALL') return false;
       if (categoryFilter === 'PAYMENTS' && log.type !== 'PAYMENT') return false;
       if (categoryFilter === 'SHEETS' && !['SHEET_DELETE', 'SHEET_CREATE', 'SHEET_TRANSLATE'].includes(log.type)) return false;
@@ -200,6 +205,16 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }
             }`}
           >
             All Actions
+          </button>
+          <button
+            onClick={() => setCategoryFilter('LOGINS')}
+            className={`px-3 py-1.5 rounded-full font-semibold transition-colors shrink-0 flex items-center gap-1 ${
+              categoryFilter === 'LOGINS' 
+                ? 'bg-sky-600 text-white shadow-xs' 
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            <LogIn size={12} /> Logins
           </button>
           <button
             onClick={() => setCategoryFilter('CALLS')}
@@ -323,10 +338,20 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }
                    badgeLabel = 'AI Action';
                    icon = <Sparkles size={18} />;
                    colorClass = 'bg-indigo-100 text-indigo-700';
-               } else if (log.type === 'NOTE') {
+                } else if (log.type === 'NOTE') {
                    badgeLabel = 'Note Added';
                    icon = <MessageSquare size={18} />;
                    colorClass = 'bg-yellow-100 text-yellow-800';
+               } else if (log.type === 'LOGIN') {
+                   badgeLabel = 'User Sign-In';
+                   icon = <LogIn size={18} />;
+                   colorClass = 'bg-sky-100 text-sky-700';
+                   borderHighlight = 'border-l-4 border-l-sky-500 bg-sky-50/20';
+               } else if (log.type === 'PROFILE_UPDATE') {
+                   badgeLabel = 'Profile Updated';
+                   icon = <UserCog size={18} />;
+                   colorClass = 'bg-cyan-100 text-cyan-700';
+                   borderHighlight = 'border-l-4 border-l-cyan-500';
                }
 
                return (
@@ -369,8 +394,8 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ customers, onBack, t }
                                   </span>
                                 )}
                              </div>
-                             <span className="text-[10px] text-gray-400 font-mono shrink-0">
-                               {date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                             <span className="text-[10px] text-gray-500 font-mono shrink-0 text-right">
+                               {date.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} · {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
                              </span>
                           </div>
 

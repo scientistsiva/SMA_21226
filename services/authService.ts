@@ -6,8 +6,17 @@ import {
   RecaptchaVerifier, 
   signInWithPhoneNumber, 
   ConfirmationResult,
-  signOut
+  signOut,
+  User as FirebaseUser
 } from 'firebase/auth';
+import { clearDriveAccessToken } from './googleDriveSyncService';
+
+export const isFirebaseUserVerified = (fbUser: FirebaseUser | null): boolean => {
+  if (!fbUser) return false;
+  if (fbUser.emailVerified) return true;
+  const hasPhoneProvider = fbUser.providerData?.some((p) => p.providerId === 'phone');
+  return Boolean(fbUser.phoneNumber && hasPhoneProvider);
+};
 
 const USER_KEY = 'SMA_CURRENT_USER';
 const USERS_DB_KEY = 'SMA_USERS_DB'; 
@@ -164,6 +173,7 @@ export const updateUserProfile = (updatedData: {
 
 export const logoutUser = async () => {
   try {
+    clearDriveAccessToken();
     await signOut(auth);
     localStorage.removeItem(USER_KEY);
   } catch (error) {
@@ -202,15 +212,24 @@ export const loginWithName = (name: string): User => {
 };
 
 // --- Google Login (Real) ---
-export const loginWithGoogle = async (overrideProfile?: {
-  name?: string;
-  phone?: string;
-  avatar?: string;
-  position?: string;
-}): Promise<User | null> => {
+export const loginWithGoogle = async (
+  overrideProfile?: {
+    name?: string;
+    phone?: string;
+    avatar?: string;
+    position?: string;
+  },
+  options?: {
+    loginHint?: string;
+  }
+): Promise<User | null> => {
   try {
     const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+    const customParams: Record<string, string> = { prompt: 'select_account' };
+    if (options?.loginHint) {
+      customParams.login_hint = options.loginHint;
+    }
+    provider.setCustomParameters(customParams);
     const result = await signInWithPopup(auth, provider);
     const user = result.user;
     const existingLocal = getCurrentUser();
@@ -252,70 +271,82 @@ export const loginWithGoogle = async (overrideProfile?: {
   }
 };
 
-// --- Mobile OTP Flow (Real Firebase) ---
+// --- Mobile OTP Flow (Real Active Firebase SMS OTP) ---
 
-export const setupRecaptcha = async (phoneNumber: string) => {
-  if (!window.recaptchaVerifier) {
-    window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-      'size': 'invisible',
-      'callback': () => {
-        // reCAPTCHA solved, allow signInWithPhoneNumber.
-      }
-    });
+export const clearRecaptcha = () => {
+  if (window.recaptchaVerifier) {
+    try {
+      window.recaptchaVerifier.clear();
+    } catch {}
+    // @ts-ignore
+    window.recaptchaVerifier = null;
   }
-  
+};
+
+export const setupRecaptcha = async (phoneNumber: string): Promise<ConfirmationResult> => {
+  clearRecaptcha();
+
+  const container = document.getElementById('recaptcha-container');
+  if (!container) {
+    throw new Error('OTP verification container is unavailable. Please reload the page.');
+  }
+
+  window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+    size: 'invisible',
+    callback: () => {
+      // reCAPTCHA solved
+    },
+    'expired-callback': () => {
+      clearRecaptcha();
+    }
+  });
+
   const appVerifier = window.recaptchaVerifier;
   try {
-    // Send the OTP
+    await appVerifier.render();
     const confirmationResult = await signInWithPhoneNumber(auth, phoneNumber, appVerifier);
-    return confirmationResult; // We return this to the UI to handle the verification step
+    return confirmationResult;
   } catch (error) {
-    console.error("SMS Error:", error);
-    // Reset recaptcha on error so user can try again
-    if (window.recaptchaVerifier) {
-        window.recaptchaVerifier.clear();
-        // @ts-ignore
-        window.recaptchaVerifier = null;
-    }
+    console.error("Firebase Phone Auth SMS Error:", error);
+    clearRecaptcha();
     throw error;
   }
 };
 
-// This replaces the old verifyOtp
 export const verifyFirebaseOtp = async (
-  confirmationResult: ConfirmationResult, 
-  otp: string, 
+  confirmationResult: ConfirmationResult,
+  otp: string,
   name?: string,
   position?: string,
   avatar?: string
 ): Promise<User | null> => {
   try {
     const result = await confirmationResult.confirm(otp);
-    const user = result.user;
-    
-    // Logic to persist user metadata locally (or in Firestore in future)
-    const cleanPhone = user.phoneNumber?.replace(/\D/g, '') || '';
-    const db = getUsersDb();
-    let existingUser = db[cleanPhone];
+    const fbUser = result.user;
 
-    // Determine Name
-    const displayName = name && name.trim().length > 0 
-       ? name 
-       : (existingUser ? existingUser.name : `Staff ${cleanPhone.slice(-4)}`);
+    const cleanPhone = fbUser.phoneNumber?.replace(/\D/g, '') || '';
+    const db = getUsersDb();
+    const existingUser = db[fbUser.uid] || db[cleanPhone];
+
+    const displayName = name && name.trim().length > 0
+      ? name.trim()
+      : (existingUser ? existingUser.name : `Staff ${cleanPhone.slice(-4)}`);
 
     const appUser: User = {
-      id: user.uid,
+      id: fbUser.uid,
       name: displayName,
-      emailOrPhone: user.phoneNumber || '',
+      emailOrPhone: fbUser.phoneNumber || existingUser?.emailOrPhone || '',
       type: 'MOBILE',
-      position: position || (existingUser ? existingUser.position : 'Staff'),
-      avatar: avatar || existingUser?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=10b981&color=fff`
+      position: position || existingUser?.position || 'Staff',
+      avatar:
+        avatar ||
+        existingUser?.avatar ||
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=10b981&color=fff`
     };
 
     saveUserToDb(appUser);
     localStorage.setItem(USER_KEY, JSON.stringify(appUser));
     return appUser;
-
   } catch (error) {
     console.error("OTP Verification Error:", error);
     throw error;

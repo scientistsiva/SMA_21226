@@ -26,11 +26,20 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.firebase.sign_in_provider == 'phone' && request.auth.token.phone_number is string)
+      );
     }
 
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isCloudAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'smes.olagadam@gmail.com';
     }
 
     function isWorkspaceMember(workspaceId) {
@@ -49,7 +58,7 @@ service cloud.firestore {
     // Entity validation blueprints
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'type', 'workspaceId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'name', 'emailOrPhone', 'avatar', 'position', 'type', 'workspaceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'emailOrPhone', 'avatar', 'position', 'type', 'workspaceId', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.uid == request.auth.uid &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -58,6 +67,7 @@ service cloud.firestore {
         isOptString(data, 'emailOrPhone', 160) &&
         isOptString(data, 'avatar', 250000) &&
         isOptString(data, 'position', 80) &&
+        isOptString(data, 'lastLoginAt', 64) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -74,7 +84,7 @@ service cloud.firestore {
 
     function isValidWorkspaceMember(data, workspaceId) {
       return data.keys().hasAll(['uid', 'workspaceId', 'displayName', 'joinedAt', 'lastActiveAt']) &&
-        data.keys().hasOnly(['uid', 'workspaceId', 'displayName', 'avatar', 'position', 'actorKey', 'joinedAt', 'lastActiveAt']) &&
+        data.keys().hasOnly(['uid', 'workspaceId', 'displayName', 'avatar', 'position', 'actorKey', 'loginMethod', 'lastLoginAt', 'joinedAt', 'lastActiveAt']) &&
         isValidId(data.uid) &&
         data.uid == request.auth.uid &&
         data.workspaceId == workspaceId &&
@@ -82,6 +92,8 @@ service cloud.firestore {
         isOptString(data, 'avatar', 250000) &&
         isOptString(data, 'position', 80) &&
         isOptString(data, 'actorKey', 64) &&
+        (!('loginMethod' in data) || data.loginMethod in ['GOOGLE', 'MOBILE']) &&
+        isOptString(data, 'lastLoginAt', 64) &&
         data.joinedAt is timestamp &&
         data.lastActiveAt is timestamp;
     }
@@ -142,7 +154,7 @@ service cloud.firestore {
         data.workspaceId == workspaceId &&
         isOptString(data, 'customerId', 128) &&
         isOptString(data, 'sheetId', 128) &&
-        data.type in ['CALL', 'UPDATE', 'CREATE', 'NOTE', 'AI', 'VOICE_UPDATE', 'PAYMENT', 'SHEET_DELETE', 'SHEET_CREATE', 'SHEET_TRANSLATE', 'CUSTOMER_DELETE'] &&
+        data.type in ['CALL', 'UPDATE', 'CREATE', 'NOTE', 'AI', 'VOICE_UPDATE', 'PAYMENT', 'SHEET_DELETE', 'SHEET_CREATE', 'SHEET_TRANSLATE', 'CUSTOMER_DELETE', 'LOGIN', 'PROFILE_UPDATE'] &&
         isValidId(data.userId) &&
         data.userId == request.auth.uid &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
@@ -156,10 +168,10 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    // 1. Private User Profile (PII strictly owner-only)
+    // 1. User Profile (PII strictly owner-only or verified Master Cloud Admin smes.olagadam@gmail.com)
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isCloudAdmin());
+      allow list: if isCloudAdmin() && existing().workspaceId == 'smes-main-branch';
       allow create: if isVerifiedUser() &&
         isValidId(userId) &&
         isOwner(userId) &&
@@ -174,7 +186,7 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'emailOrPhone', 'avatar', 'position', 'type', 'workspaceId', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'emailOrPhone', 'avatar', 'position', 'type', 'workspaceId', 'lastLoginAt', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -182,8 +194,8 @@ service cloud.firestore {
     match /workspaces/{workspaceId} {
       allow get: if isVerifiedUser() &&
         isValidId(workspaceId) &&
-        (workspaceId == 'smes-main-branch' || isWorkspaceMember(workspaceId));
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+        (workspaceId == 'smes-main-branch' || isWorkspaceMember(workspaceId) || isCloudAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isCloudAdmin());
       allow create: if isVerifiedUser() &&
         isValidId(workspaceId) &&
         isValidWorkspace(incoming()) &&
@@ -194,7 +206,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() &&
         isValidId(workspaceId) &&
         isValidWorkspace(incoming()) &&
-        existing().ownerId == request.auth.uid &&
+        (existing().ownerId == request.auth.uid || isCloudAdmin()) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
@@ -204,7 +216,7 @@ service cloud.firestore {
 
       // 3. Merged SMES Team Members Directory
       match /members/{memberId} {
-        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(memberId) && (isOwner(memberId) || isWorkspaceMember(workspaceId));
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(memberId) && (isOwner(memberId) || isWorkspaceMember(workspaceId) || isCloudAdmin());
         allow list: if isVerifiedUser() && existing().workspaceId == workspaceId;
         allow create: if isVerifiedUser() &&
           isValidId(workspaceId) &&
@@ -223,19 +235,19 @@ service cloud.firestore {
           incoming().workspaceId == existing().workspaceId &&
           incoming().joinedAt == existing().joinedAt &&
           incoming().lastActiveAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatar', 'position', 'actorKey', 'lastActiveAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatar', 'position', 'actorKey', 'loginMethod', 'lastLoginAt', 'lastActiveAt']);
         allow delete: if false;
       }
 
       // 4. Shared Sheets (Uploaded Excel documents & lists)
       match /sheets/{sheetId} {
-        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(sheetId) && isWorkspaceMember(workspaceId);
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(sheetId) && (isWorkspaceMember(workspaceId) || isCloudAdmin());
         allow list: if isVerifiedUser() && existing().workspaceId == workspaceId;
         allow create: if isVerifiedUser() &&
           isValidId(workspaceId) &&
           isValidId(sheetId) &&
           isValidSheet(incoming(), workspaceId) &&
-          isWorkspaceMember(workspaceId) &&
+          (isWorkspaceMember(workspaceId) || isCloudAdmin()) &&
           incoming().id == sheetId &&
           incoming().createdByUid == request.auth.uid &&
           incoming().createdAt == request.time &&
@@ -244,7 +256,7 @@ service cloud.firestore {
           isValidId(workspaceId) &&
           isValidId(sheetId) &&
           isValidSheet(incoming(), workspaceId) &&
-          isWorkspaceMember(workspaceId) &&
+          (isWorkspaceMember(workspaceId) || isCloudAdmin()) &&
           incoming().id == existing().id &&
           incoming().workspaceId == existing().workspaceId &&
           incoming().createdByUid == existing().createdByUid &&
@@ -252,18 +264,18 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'customerCount', 'totalBalance', 'updatedAt']);
-        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(sheetId) && isWorkspaceMember(workspaceId);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(sheetId) && (isWorkspaceMember(workspaceId) || isCloudAdmin());
       }
 
       // 5. Shared Customer Profiles (Visible & synced across all merged SMES app users)
       match /customers/{customerId} {
-        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(customerId) && isWorkspaceMember(workspaceId);
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(customerId) && (isWorkspaceMember(workspaceId) || isCloudAdmin());
         allow list: if isVerifiedUser() && existing().workspaceId == workspaceId;
         allow create: if isVerifiedUser() &&
           isValidId(workspaceId) &&
           isValidId(customerId) &&
           isValidCustomer(incoming(), workspaceId) &&
-          isWorkspaceMember(workspaceId) &&
+          (isWorkspaceMember(workspaceId) || isCloudAdmin()) &&
           exists(/databases/$(database)/documents/workspaces/$(workspaceId)/sheets/$(incoming().sheetId)) &&
           incoming().id == customerId &&
           incoming().createdByUid == request.auth.uid &&
@@ -273,7 +285,7 @@ service cloud.firestore {
           isValidId(workspaceId) &&
           isValidId(customerId) &&
           isValidCustomer(incoming(), workspaceId) &&
-          isWorkspaceMember(workspaceId) &&
+          (isWorkspaceMember(workspaceId) || isCloudAdmin()) &&
           incoming().id == existing().id &&
           incoming().workspaceId == existing().workspaceId &&
           incoming().createdByUid == existing().createdByUid &&
@@ -281,18 +293,18 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['sNo', 'name', 'phone', 'itemTaken', 'totalAmount', 'balance', 'date', 'address', 'imageUrl', 'locationLat', 'locationLng', 'notes', 'promisedPaymentDate', 'followUpDate', 'followUpDuration', 'followUpSetAt', 'lastDateStatus', 'lastDateStatusAt', 'updatedByUid', 'updatedByName', 'updatedByKey', 'updatedAt', 'sheetId']);
-        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(customerId) && isWorkspaceMember(workspaceId);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(customerId) && (isWorkspaceMember(workspaceId) || isCloudAdmin());
       }
 
-      // 6. Immutable Shared Activity Logs
+      // 6. Immutable Shared Activity Logs (Logins, profile updates, customer creations/saves/updates)
       match /activityLogs/{logId} {
-        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId);
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(logId) && (isWorkspaceMember(workspaceId) || isCloudAdmin());
         allow list: if isVerifiedUser() && existing().workspaceId == workspaceId;
         allow create: if isVerifiedUser() &&
           isValidId(workspaceId) &&
           isValidId(logId) &&
           isValidActivityLog(incoming(), workspaceId) &&
-          isWorkspaceMember(workspaceId) &&
+          (isWorkspaceMember(workspaceId) || isCloudAdmin()) &&
           incoming().id == logId &&
           incoming().createdAt == request.time;
         allow update, delete: if false;

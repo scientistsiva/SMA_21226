@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user profile and workspace membership metadata.",
+      "description": "Private user profile, login audit metadata, and workspace membership (never stores passwords).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -12,6 +12,7 @@
         "position": { "type": "string", "maxLength": 80 },
         "type": { "type": "string", "enum": ["GOOGLE", "MOBILE"] },
         "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "lastLoginAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -19,7 +20,7 @@
     },
     "Workspace": {
       "title": "Workspace",
-      "description": "Shared SMES branch workspace uniting all app users.",
+      "description": "Shared SMES branch workspace uniting all app users and syncing with smes.olagadam@gmail.com.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -32,7 +33,7 @@
     },
     "WorkspaceMember": {
       "title": "WorkspaceMember",
-      "description": "Merged team member display profile without PII.",
+      "description": "Merged team member display profile and login session summary without raw credentials.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
@@ -41,6 +42,8 @@
         "avatar": { "type": "string", "maxLength": 250000 },
         "position": { "type": "string", "maxLength": 80 },
         "actorKey": { "type": "string", "maxLength": 64 },
+        "loginMethod": { "type": "string", "enum": ["GOOGLE", "MOBILE"] },
+        "lastLoginAt": { "type": "string", "maxLength": 64 },
         "joinedAt": { "type": "string", "format": "date-time" },
         "lastActiveAt": { "type": "string", "format": "date-time" }
       },
@@ -102,14 +105,14 @@
     },
     "ActivityLogRecord": {
       "title": "ActivityLogRecord",
-      "description": "Immutable shared audit log for customer creations, calls, payments, and updates across all app users.",
+      "description": "Immutable shared audit log for logins, profile updates, customer saves, calls, payments, and updates across all app users.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "workspaceId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "customerId": { "type": "string", "maxLength": 128 },
         "sheetId": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["CALL", "UPDATE", "CREATE", "NOTE", "AI", "VOICE_UPDATE", "PAYMENT", "SHEET_DELETE", "SHEET_CREATE", "SHEET_TRANSLATE", "CUSTOMER_DELETE"] },
+        "type": { "type": "string", "enum": ["CALL", "UPDATE", "CREATE", "NOTE", "AI", "VOICE_UPDATE", "PAYMENT", "SHEET_DELETE", "SHEET_CREATE", "SHEET_TRANSLATE", "CUSTOMER_DELETE", "LOGIN", "PROFILE_UPDATE"] },
         "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "actorKey": { "type": "string", "maxLength": 64 },
@@ -127,7 +130,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user account and PII metadata readable only by the owner."
+      "description": "User account & login metadata readable by owner or Master Cloud Admin (smes.olagadam@gmail.com); passwords never stored."
     },
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
@@ -135,7 +138,7 @@
     },
     "/workspaces/{workspaceId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/WorkspaceMember" },
-      "description": "Merged team member directory visible to workspace members."
+      "description": "Merged team member directory visible to workspace members and Master Cloud Admin."
     },
     "/workspaces/{workspaceId}/sheets/{sheetId}": {
       "schema": { "$ref": "#/entities/Sheet" },
@@ -147,7 +150,7 @@
     },
     "/workspaces/{workspaceId}/activityLogs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLogRecord" },
-      "description": "Immutable activity and call/payment audit trail shared across all merged SMES app users."
+      "description": "Immutable activity, login, and customer save/update audit trail shared across all merged SMES app users."
     }
   }
 }

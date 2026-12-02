@@ -17,10 +17,16 @@ import { User as FirebaseUser } from 'firebase/auth';
 import { db, auth } from '../firebaseConfig';
 import { ActivityLog, Customer, SheetMetadata, TeamMember, User } from '../types';
 import { getSheetList, loadSheetData, getGlobalActivityLogs } from './storageService';
-import { computeActorKey } from './authService';
+import { computeActorKey, isFirebaseUserVerified } from './authService';
+import { AdminUserDirectoryRecord, MASTER_CLOUD_EMAIL } from './googleDriveSyncService';
 
+export { MASTER_CLOUD_EMAIL };
 export const SHARED_WORKSPACE_ID = 'smes-main-branch';
 const DEFAULT_WORKSPACE_NAME = 'SMES Main Branch';
+
+export const isMasterCloudAccount = (email?: string | null): boolean => {
+  return (email || '').trim().toLowerCase() === MASTER_CLOUD_EMAIL.toLowerCase();
+};
 
 export enum OperationType {
   CREATE = 'create',
@@ -212,7 +218,8 @@ const buildActivityLogPayload = (
   const id = sanitizeId(log.id);
   const allowedTypes = new Set([
     'CALL', 'UPDATE', 'CREATE', 'NOTE', 'AI', 'VOICE_UPDATE',
-    'PAYMENT', 'SHEET_DELETE', 'SHEET_CREATE', 'SHEET_TRANSLATE', 'CUSTOMER_DELETE'
+    'PAYMENT', 'SHEET_DELETE', 'SHEET_CREATE', 'SHEET_TRANSLATE',
+    'CUSTOMER_DELETE', 'LOGIN', 'PROFILE_UPDATE'
   ]);
   const type = allowedTypes.has(log.type) ? log.type : 'UPDATE';
   const safeActorKey = safeStr(log.actorKey || extra?.actorKey || '', 64);
@@ -243,15 +250,21 @@ const buildActivityLogPayload = (
   return payload;
 };
 
-export const ensureTeamMembership = async (firebaseUser: FirebaseUser, appUser: User): Promise<void> => {
-  if (!firebaseUser.emailVerified) return;
+export const ensureTeamMembership = async (
+  firebaseUser: FirebaseUser,
+  appUser: User,
+  loginAtIso?: string
+): Promise<void> => {
+  if (!isFirebaseUserVerified(firebaseUser)) return;
 
   const uid = sanitizeId(firebaseUser.uid);
   const displayName = safeStr(appUser.name || firebaseUser.displayName || 'SMES User', 120, 'SMES User') || 'SMES User';
   const avatar = appUser.avatar && appUser.avatar.length <= 250000 ? appUser.avatar : undefined;
   const position = safeStr(appUser.position || 'SMES Team', 80, 'SMES Team');
+  const loginMethod = appUser.type === 'MOBILE' ? 'MOBILE' : 'GOOGLE';
+  const effectiveLoginIso = safeStr(loginAtIso || new Date().toISOString(), 64);
 
-  // 1. Private User Profile (/users/{uid})
+  // 1. User Profile (/users/{uid})
   const userPath = `users/${uid}`;
   try {
     const userRef = doc(db, 'users', uid);
@@ -260,8 +273,9 @@ export const ensureTeamMembership = async (firebaseUser: FirebaseUser, appUser: 
       const createData: Record<string, any> = {
         uid,
         name: displayName,
-        type: appUser.type === 'MOBILE' ? 'MOBILE' : 'GOOGLE',
+        type: loginMethod,
         workspaceId: SHARED_WORKSPACE_ID,
+        lastLoginAt: effectiveLoginIso,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
@@ -274,8 +288,9 @@ export const ensureTeamMembership = async (firebaseUser: FirebaseUser, appUser: 
     } else {
       const updateData: Record<string, any> = {
         name: displayName,
-        type: appUser.type === 'MOBILE' ? 'MOBILE' : 'GOOGLE',
+        type: loginMethod,
         workspaceId: SHARED_WORKSPACE_ID,
+        lastLoginAt: effectiveLoginIso,
         updatedAt: serverTimestamp()
       };
       if (appUser.emailOrPhone || firebaseUser.email) {
@@ -323,6 +338,8 @@ export const ensureTeamMembership = async (firebaseUser: FirebaseUser, appUser: 
         uid,
         workspaceId: SHARED_WORKSPACE_ID,
         displayName,
+        loginMethod,
+        lastLoginAt: effectiveLoginIso,
         joinedAt: serverTimestamp(),
         lastActiveAt: serverTimestamp()
       };
@@ -333,6 +350,8 @@ export const ensureTeamMembership = async (firebaseUser: FirebaseUser, appUser: 
     } else {
       const updateMember: Record<string, any> = {
         displayName,
+        loginMethod,
+        lastLoginAt: effectiveLoginIso,
         lastActiveAt: serverTimestamp()
       };
       if (avatar) updateMember.avatar = avatar;
@@ -460,7 +479,7 @@ export const saveCloudCustomer = async (
 
   // Push recent customer activity logs if any
   if (customer.activityLogs && customer.activityLogs.length > 0) {
-    const latestLogs = customer.activityLogs.slice(0, 5);
+    const latestLogs = customer.activityLogs.slice(0, 15);
     for (const log of latestLogs) {
       await saveCloudActivityLogIfMissing(log, safeUid, { customerId: custId, sheetId: safeSheetId, actorKey });
     }
@@ -554,79 +573,143 @@ export const syncLocalDataToCloudOnce = async (
 ): Promise<void> => {
   const safeUid = sanitizeId(uid);
   const localSheets = getSheetList();
-  if (localSheets.length === 0) return;
 
-  const sheetsPath = `workspaces/${SHARED_WORKSPACE_ID}/sheets`;
-  const customersPath = `workspaces/${SHARED_WORKSPACE_ID}/customers`;
+  if (localSheets.length > 0) {
+    const sheetsPath = `workspaces/${SHARED_WORKSPACE_ID}/sheets`;
+    const customersPath = `workspaces/${SHARED_WORKSPACE_ID}/customers`;
 
-  let cloudSheetIds = new Set<string>();
-  let cloudCustomerIds = new Set<string>();
+    let cloudSheetIds = new Set<string>();
+    let cloudCustomerIds = new Set<string>();
 
-  try {
-    const sheetsSnap = await getDocs(
-      query(collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'sheets'), where('workspaceId', '==', SHARED_WORKSPACE_ID))
-    );
-    cloudSheetIds = new Set(sheetsSnap.docs.map((d) => d.id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, sheetsPath);
-  }
+    try {
+      const sheetsSnap = await getDocs(
+        query(collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'sheets'), where('workspaceId', '==', SHARED_WORKSPACE_ID))
+      );
+      cloudSheetIds = new Set(sheetsSnap.docs.map((d) => d.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, sheetsPath);
+    }
 
-  try {
-    const custSnap = await getDocs(
-      query(collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers'), where('workspaceId', '==', SHARED_WORKSPACE_ID))
-    );
-    cloudCustomerIds = new Set(custSnap.docs.map((d) => d.id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, customersPath);
-  }
+    try {
+      const custSnap = await getDocs(
+        query(collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers'), where('workspaceId', '==', SHARED_WORKSPACE_ID))
+      );
+      cloudCustomerIds = new Set(custSnap.docs.map((d) => d.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, customersPath);
+    }
 
-  for (const sheet of localSheets) {
-    const safeSheetId = sanitizeId(sheet.id);
-    const localCustomers = loadSheetData(sheet.id);
-    if (!cloudSheetIds.has(safeSheetId)) {
-      await saveCloudSheetAndCustomers({ ...sheet, id: safeSheetId }, localCustomers, safeUid, userName, actorKey);
-    } else {
-      const missingCustomers = localCustomers.filter((c) => c && !cloudCustomerIds.has(sanitizeId(c.id)));
-      if (missingCustomers.length > 0) {
-        for (let i = 0; i < missingCustomers.length; i += 350) {
-          const batch = writeBatch(db);
-          missingCustomers.slice(i, i + 350).forEach((c) => {
-            const custId = sanitizeId(c.id);
-            batch.set(
-              doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers', custId),
-              buildCustomerCreatePayload({ ...c, id: custId }, safeSheetId, safeUid, userName, actorKey)
-            );
-          });
-          await batch.commit();
+    for (const sheet of localSheets) {
+      const safeSheetId = sanitizeId(sheet.id);
+      const localCustomers = loadSheetData(sheet.id);
+      if (!cloudSheetIds.has(safeSheetId)) {
+        await saveCloudSheetAndCustomers({ ...sheet, id: safeSheetId }, localCustomers, safeUid, userName, actorKey);
+      } else {
+        const missingCustomers = localCustomers.filter((c) => c && !cloudCustomerIds.has(sanitizeId(c.id)));
+        if (missingCustomers.length > 0) {
+          for (let i = 0; i < missingCustomers.length; i += 350) {
+            const batch = writeBatch(db);
+            missingCustomers.slice(i, i + 350).forEach((c) => {
+              const custId = sanitizeId(c.id);
+              batch.set(
+                doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers', custId),
+                buildCustomerCreatePayload({ ...c, id: custId }, safeSheetId, safeUid, userName, actorKey)
+              );
+            });
+            await batch.commit();
+          }
         }
       }
     }
   }
 
-  // Push recent local global logs if not present
-  const localLogs = getGlobalActivityLogs().slice(0, 60);
-  if (localLogs.length > 0) {
+  // Push local global logs AND per-customer activity logs if not present in cloud
+  const pendingLogsMap = new Map<string, { log: ActivityLog; customerId?: string; sheetId?: string }>();
+  getGlobalActivityLogs()
+    .slice(0, 300)
+    .forEach((l) => {
+      if (l && l.id) pendingLogsMap.set(sanitizeId(l.id), { log: l });
+    });
+
+  for (const sheet of localSheets) {
+    const safeSheetId = sanitizeId(sheet.id);
+    const localCustomers = loadSheetData(sheet.id);
+    localCustomers.forEach((c) => {
+      const custId = sanitizeId(c.id);
+      (c.activityLogs || []).slice(0, 50).forEach((l) => {
+        if (l && l.id && !pendingLogsMap.has(sanitizeId(l.id))) {
+          pendingLogsMap.set(sanitizeId(l.id), {
+            log: {
+              ...l,
+              customerName: l.customerName || c.name,
+              customerPhone: l.customerPhone || c.phone,
+              sheetName: l.sheetName || sheet.name
+            },
+            customerId: custId,
+            sheetId: safeSheetId
+          });
+        }
+      });
+    });
+  }
+
+  if (pendingLogsMap.size > 0) {
     const logsPath = `workspaces/${SHARED_WORKSPACE_ID}/activityLogs`;
     try {
       const logsSnap = await getDocs(
         query(collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'activityLogs'), where('workspaceId', '==', SHARED_WORKSPACE_ID))
       );
       const existingLogIds = new Set(logsSnap.docs.map((d) => d.id));
-      const newLogs = localLogs.filter((l) => l && !existingLogIds.has(sanitizeId(l.id)));
-      if (newLogs.length > 0) {
-        const batch = writeBatch(db);
-        newLogs.forEach((l) => {
-          const logId = sanitizeId(l.id);
-          batch.set(
-            doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'activityLogs', logId),
-            buildActivityLogPayload({ ...l, id: logId }, safeUid, { actorKey })
-          );
-        });
-        await batch.commit();
+      const newEntries = Array.from(pendingLogsMap.entries())
+        .filter(([logId]) => !existingLogIds.has(logId))
+        .slice(0, 350);
+      if (newEntries.length > 0) {
+        for (let i = 0; i < newEntries.length; i += 350) {
+          const batch = writeBatch(db);
+          newEntries.slice(i, i + 350).forEach(([logId, entry]) => {
+            batch.set(
+              doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'activityLogs', logId),
+              buildActivityLogPayload({ ...entry.log, id: logId }, safeUid, {
+                customerId: entry.customerId,
+                sheetId: entry.sheetId,
+                actorKey
+              })
+            );
+          });
+          await batch.commit();
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, logsPath);
     }
+  }
+};
+
+export const fetchAllUserProfilesForAdmin = async (): Promise<AdminUserDirectoryRecord[]> => {
+  const current = auth.currentUser;
+  if (!current || !current.emailVerified || !isMasterCloudAccount(current.email)) {
+    return [];
+  }
+  const usersPath = 'users';
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users'), where('workspaceId', '==', SHARED_WORKSPACE_ID))
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        uid: data.uid || d.id,
+        name: data.name || 'SMES User',
+        emailOrPhone: data.emailOrPhone || undefined,
+        type: data.type === 'MOBILE' ? 'MOBILE' : 'GOOGLE',
+        position: data.position || undefined,
+        lastLoginAt: data.lastLoginAt || undefined,
+        createdAt: timestampToIso(data.createdAt),
+        updatedAt: timestampToIso(data.updatedAt)
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, usersPath);
   }
 };
 
@@ -658,6 +741,8 @@ export const subscribeToSharedWorkspace = (callbacks: WorkspaceListenersCallback
             avatar: data.avatar || undefined,
             position: data.position || 'SMES Team',
             actorKey: data.actorKey || undefined,
+            loginMethod: data.loginMethod || undefined,
+            lastLoginAt: data.lastLoginAt || undefined,
             joinedAt: timestampToIso(data.joinedAt),
             lastActiveAt: timestampToIso(data.lastActiveAt)
           };

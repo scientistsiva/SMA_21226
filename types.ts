@@ -22,7 +22,9 @@ export type ActivityType =
   | 'SHEET_DELETE' 
   | 'SHEET_CREATE' 
   | 'SHEET_TRANSLATE' 
-  | 'CUSTOMER_DELETE';
+  | 'CUSTOMER_DELETE'
+  | 'LOGIN'
+  | 'PROFILE_UPDATE';
 
 export type CallOutcome = 'CONNECTED' | 'DECLINED' | 'NO_ANSWER';
 
@@ -95,6 +97,8 @@ export interface TeamMember {
   avatar?: string;
   position?: string;
   actorKey?: string;
+  loginMethod?: 'GOOGLE' | 'MOBILE';
+  lastLoginAt?: string;
   joinedAt?: string;
   lastActiveAt?: string;
 }

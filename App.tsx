@@ -22,7 +22,8 @@ import {
   addGlobalActivityLog,
   replaceLocalWorkspaceSnapshot
 } from './services/storageService';
-import { getCurrentUser, loginWithGoogle, logoutUser, computeActorKey } from './services/authService';
+import { getCurrentUser, loginWithGoogle, logoutUser, computeActorKey, isFirebaseUserVerified } from './services/authService';
+import { CloudSpaceModal } from './components/CloudSpaceModal';
 import {
   ensureTeamMembership,
   syncLocalDataToCloudOnce,
@@ -31,8 +32,10 @@ import {
   saveCloudCustomer,
   saveCloudActivityLogIfMissing,
   deleteCloudCustomer,
-  deleteCloudSheet
+  deleteCloudSheet,
+  MASTER_CLOUD_EMAIL
 } from './services/firestoreSyncService';
+import { clearDriveAccessToken, formatLocalDateTimeParts } from './services/googleDriveSyncService';
 import { translateCustomersToTamil } from './services/geminiService';
 import { TRANSLATIONS } from './constants/translations';
 import { AlertTriangle, X } from 'lucide-react';
@@ -95,6 +98,7 @@ const AppContent: React.FC = () => {
   const [backgroundProcess, setBackgroundProcess] = useState<string | null>(null);
   const [analyticsTab, setAnalyticsTab] = useState<StatsTab>('CALLS');
   const [isPaymentUpdatesOpen, setIsPaymentUpdatesOpen] = useState(false);
+  const [isCloudSpaceOpen, setIsCloudSpaceOpen] = useState(false);
 
   // Settings State (Defaults: INR, ₹ sign, 1:1 rate)
   const [settings, setSettings] = useState<AppSettings>({
@@ -123,7 +127,7 @@ const AppContent: React.FC = () => {
   useEffect(() => { selectedCustomerRef.current = selectedCustomer; }, [selectedCustomer]);
   useEffect(() => { userRef.current = user; }, [user]);
 
-  const isCloudSynced = Boolean(firebaseUser && firebaseUser.emailVerified);
+  const isCloudSynced = isFirebaseUserVerified(firebaseUser);
 
   // Load Translations
   const t = TRANSLATIONS[language];
@@ -274,18 +278,21 @@ const AppContent: React.FC = () => {
 
       setFirebaseUser(fbUser);
 
-      if (!fbUser || !fbUser.emailVerified) {
+      if (!isFirebaseUserVerified(fbUser)) {
+        clearDriveAccessToken();
         setTeamMembers([]);
         return;
       }
 
+      const verifiedFbUser = fbUser!;
       const stored = getCurrentUser();
+      const isPhoneAuth = Boolean(verifiedFbUser.phoneNumber && !verifiedFbUser.email);
       const activeAppUser: User = stored || userRef.current || {
-        id: fbUser.uid,
-        name: fbUser.displayName || fbUser.email?.split('@')[0] || 'SMES User',
-        emailOrPhone: fbUser.email || '',
-        avatar: fbUser.photoURL || undefined,
-        type: 'GOOGLE',
+        id: verifiedFbUser.uid,
+        name: verifiedFbUser.displayName || (isPhoneAuth ? verifiedFbUser.phoneNumber || 'SMES User' : verifiedFbUser.email?.split('@')[0] || 'SMES User'),
+        emailOrPhone: verifiedFbUser.email || verifiedFbUser.phoneNumber || '',
+        avatar: verifiedFbUser.photoURL || undefined,
+        type: isPhoneAuth ? 'MOBILE' : 'GOOGLE',
         position: 'SMES Team'
       };
 
@@ -302,11 +309,32 @@ const AppContent: React.FC = () => {
       setCloudError(null);
 
       const activeActorKey = computeActorKey(activeAppUser.name, activeAppUser.emailOrPhone);
+      const loginAtIso = new Date().toISOString();
 
       try {
-        await ensureTeamMembership(fbUser, activeAppUser);
+        await ensureTeamMembership(verifiedFbUser, activeAppUser, loginAtIso);
         if (!active) return;
-        await syncLocalDataToCloudOnce(fbUser.uid, activeAppUser.name, activeActorKey || undefined);
+
+        // Audit every verified sign-in once per browser session
+        const loginDedupKey = `SMES_LOGIN_LOGGED_${verifiedFbUser.uid}_${activeActorKey || 'default'}`;
+        if (!sessionStorage.getItem(loginDedupKey)) {
+          sessionStorage.setItem(loginDedupKey, loginAtIso);
+          const dtParts = formatLocalDateTimeParts(loginAtIso);
+          const methodLabel = isPhoneAuth
+            ? `Phone SMS OTP (${verifiedFbUser.phoneNumber})`
+            : activeAppUser.type === 'MOBILE'
+            ? `Mobile + Google Sync (${verifiedFbUser.email || activeAppUser.emailOrPhone || 'Verified'})`
+            : `Google (${verifiedFbUser.email || activeAppUser.emailOrPhone || 'Verified'})`;
+          const loginDetails = `Signed in via ${methodLabel} on ${dtParts.full}`;
+          const loginLog = addGlobalActivityLog('LOGIN', loginDetails);
+          if (loginLog) {
+            saveCloudActivityLogIfMissing(loginLog, verifiedFbUser.uid, {
+              actorKey: activeActorKey || undefined
+            }).catch(console.error);
+          }
+        }
+
+        await syncLocalDataToCloudOnce(verifiedFbUser.uid, activeAppUser.name, activeActorKey || undefined);
         if (!active) return;
 
         unsubWorkspace = subscribeToSharedWorkspace({
@@ -381,6 +409,13 @@ const AppContent: React.FC = () => {
 
   const handleLoginSuccess = (loggedInUser: User) => {
     setUser(loggedInUser);
+    if (loggedInUser.type === 'MOBILE') {
+      const dtParts = formatLocalDateTimeParts(new Date());
+      addGlobalActivityLog(
+        'LOGIN',
+        `Signed in via Mobile OTP (${loggedInUser.emailOrPhone || 'No Phone'}) on ${dtParts.full}`
+      );
+    }
     window.history.replaceState({ view: 'DASHBOARD' }, '', '');
     setView('DASHBOARD');
     setActiveSheetId(null);
@@ -405,7 +440,26 @@ const AppContent: React.FC = () => {
     }
   };
 
+  const handleSwitchToMasterAccount = async () => {
+    setIsCloudConnecting(true);
+    setCloudError(null);
+    try {
+      const googleUser = await loginWithGoogle(undefined, { loginHint: MASTER_CLOUD_EMAIL });
+      if (googleUser) {
+        setUser(googleUser);
+      }
+    } catch (err: any) {
+      const msg = err?.code === 'auth/popup-closed-by-user'
+        ? 'Master account sign-in was cancelled.'
+        : 'Could not sign in with smes.olagadam@gmail.com. Please try again.';
+      setCloudError(msg);
+    } finally {
+      setIsCloudConnecting(false);
+    }
+  };
+
   const handleLogout = async () => {
+    clearDriveAccessToken();
     await logoutUser();
     cloudSheetsRef.current = [];
     cloudCustomersBySheetRef.current = {};
@@ -600,6 +654,41 @@ const AppContent: React.FC = () => {
     const actorUid = firebaseUser?.uid || user?.id;
     const actorName = user?.name || 'SMES User';
     const actorKey = computeActorKey(user?.name, user?.emailOrPhone) || undefined;
+    const nowMs = Date.now();
+    const isBrandNew = !updated.id;
+
+    // Ensure recent activity logs carry actorKey, and synthesize an audit entry if none was logged for this update
+    const existingLogs = (updated.activityLogs || []).map((l) =>
+      l.actorKey ? l : actorKey ? { ...l, actorKey } : l
+    );
+    const hasFreshLog = existingLogs.some((l) => {
+      const t = new Date(l.timestamp).getTime();
+      return Number.isFinite(t) && Math.abs(nowMs - t) < 4000;
+    });
+
+    let finalLogs = existingLogs;
+    if (!hasFreshLog) {
+      const fallbackDetails = isBrandNew
+        ? `Created customer profile: ${updated.name || 'Unnamed'} (Bal: ${settings.currencySymbol}${updated.balance || 0})`
+        : `Saved/Updated customer profile: ${updated.name || 'Unnamed'} (Bal: ${settings.currencySymbol}${updated.balance || 0})`;
+      const fallbackType = isBrandNew ? 'CREATE' : 'UPDATE';
+      const createdGlobal = addGlobalActivityLog(fallbackType, fallbackDetails, {
+        customerName: updated.name,
+        customerPhone: updated.phone
+      });
+      const fallbackLog: ActivityLog = createdGlobal || {
+        id: crypto.randomUUID(),
+        type: fallbackType,
+        userId: actorUid || 'guest',
+        userName: actorName,
+        actorKey,
+        timestamp: new Date(nowMs).toISOString(),
+        details: fallbackDetails,
+        customerName: updated.name,
+        customerPhone: updated.phone
+      };
+      finalLogs = [fallbackLog, ...existingLogs];
+    }
 
     const toSave: Customer = {
       ...updated,
@@ -609,7 +698,8 @@ const AppContent: React.FC = () => {
       createdByKey: updated.createdByKey || actorKey,
       updatedByUid: actorUid,
       updatedByName: actorName,
-      updatedByKey: actorKey
+      updatedByKey: actorKey,
+      activityLogs: finalLogs
     };
 
     if (!activeSheetId) {
@@ -728,8 +818,17 @@ const AppContent: React.FC = () => {
 
   const handleUserUpdated = (updatedUser: User) => {
     setUser(updatedUser);
+    const actorKey = computeActorKey(updatedUser.name, updatedUser.emailOrPhone) || undefined;
+    const dtParts = formatLocalDateTimeParts(new Date());
+    const profileLog = addGlobalActivityLog(
+      'PROFILE_UPDATE',
+      `Updated user profile: Name=${updatedUser.name}, Contact=${updatedUser.emailOrPhone || '-'} on ${dtParts.full}`
+    );
     if (isCloudSynced && firebaseUser) {
       ensureTeamMembership(firebaseUser, updatedUser).catch(console.error);
+      if (profileLog) {
+        saveCloudActivityLogIfMissing(profileLog, firebaseUser.uid, { actorKey }).catch(console.error);
+      }
     }
   };
 
@@ -765,6 +864,7 @@ const AppContent: React.FC = () => {
         onClose={() => navigateBack()}
         settings={settings}
         onSave={(newSettings) => setSettings(newSettings)}
+        onOpenCloudSpace={() => setIsCloudSpaceOpen(true)}
         t={t}
       />
 
@@ -791,6 +891,7 @@ const AppContent: React.FC = () => {
           onOpenTeamPerformance={() => { setAnalyticsTab('TEAM'); navigateTo('ANALYTICS'); }}
           onOpenLastDate={() => navigateTo('LAST_DATE')}
           onOpenYearDocuments={() => navigateTo('YEAR_DOCS')}
+          onOpenCloudSpace={() => setIsCloudSpaceOpen(true)}
           onLogout={handleLogout}
           user={user}
           teamMembers={teamMembers}
@@ -897,6 +998,16 @@ const AppContent: React.FC = () => {
         settings={settings}
         user={user}
         t={t}
+      />
+
+      <CloudSpaceModal
+        isOpen={isCloudSpaceOpen}
+        onClose={() => setIsCloudSpaceOpen(false)}
+        user={user}
+        firebaseEmail={firebaseUser?.email}
+        isCloudSynced={isCloudSynced}
+        teamMembers={teamMembers}
+        onSwitchToMasterAccount={handleSwitchToMasterAccount}
       />
     </div>
   );

@@ -24,6 +24,7 @@ import {
   toLocalYMD
 } from '../services/storageService';
 import { addToSyncQueue } from '../services/syncService';
+import { computeActorKey } from '../services/authService';
 
 interface LastDateActionModalProps {
   customer: Customer | null;
@@ -109,11 +110,13 @@ export const LastDateActionModal: React.FC<LastDateActionModalProps> = ({
       `${details} (${customer.name})`,
       user
     );
+    const actorKey = computeActorKey(user.name, user.emailOrPhone) || undefined;
     return {
       id: crypto.randomUUID(),
       type,
       userId: user.id,
       userName: user.name,
+      actorKey,
       timestamp: new Date().toISOString(),
       details,
       callOutcome: outcome,

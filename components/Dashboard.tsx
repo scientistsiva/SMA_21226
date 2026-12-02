@@ -41,6 +41,7 @@ interface DashboardProps {
   onOpenTeamPerformance: () => void; // New prop for Team/Working stats
   onOpenLastDate: () => void;
   onOpenYearDocuments: () => void;
+  onOpenCloudSpace?: () => void;
   onLogout: () => void;
   user: User | null;
   teamMembers?: TeamMember[];
@@ -97,6 +98,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenTeamPerformance,
   onOpenLastDate,
   onOpenYearDocuments,
+  onOpenCloudSpace,
   onLogout,
   user,
   teamMembers = [],
@@ -493,10 +495,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </button>
                   <button 
                     onClick={handleFullBackup}
-                    className="w-full py-2 bg-orange-600 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-2 hover:bg-orange-700 shadow-md"
+                    className="w-full py-2 bg-orange-600 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-2 hover:bg-orange-700 shadow-md mb-2"
                   >
                     <UploadCloud size={14} /> Backup Whole App (Drive)
                   </button>
+                  {onOpenCloudSpace && (
+                    <button
+                      onClick={() => { setIsMenuOpen(false); onOpenCloudSpace(); }}
+                      className="w-full py-2 bg-slate-900 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-800 shadow-sm"
+                    >
+                      <Cloud size={14} /> Cloud Space (smes.olagadam)
+                    </button>
+                  )}
               </div>
 
             </div>
@@ -644,7 +654,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Merged Team · {Math.max(1, teamMembers.length)} synced {teamMembers.length === 1 ? 'user' : 'users'}
                 </span>
               </div>
-              <span className="text-emerald-200 font-semibold shrink-0 whitespace-nowrap">Live Sync</span>
+              <button
+                type="button"
+                onClick={() => onOpenCloudSpace && onOpenCloudSpace()}
+                className="text-emerald-200 hover:text-white font-semibold shrink-0 whitespace-nowrap underline decoration-emerald-300/60 underline-offset-2"
+                title="Open smes.olagadam@gmail.com Master Cloud Space & Drive Sync"
+              >
+                Live Sync · Cloud Space
+              </button>
             </>
           ) : (
             <>
